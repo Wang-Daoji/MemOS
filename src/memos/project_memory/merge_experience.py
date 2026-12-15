@@ -9,6 +9,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING
 
 from memos.project_dbs.postgres_writer import stable_entry_id
+from memos.project_memory import add_eval_log as ev
 
 from . import experience
 from .add_entry_fields import (
@@ -245,10 +246,21 @@ def _validate_batch(replies: object, ids: set[str], *, retry: bool = False) -> l
 
 def _merge_batch(hub: ModelHub, card: ExperienceCard, batch: list[ExperienceCard]) -> list[dict]:
     ids = {candidate.id for candidate in batch}
+
+    def run(*, retry: bool) -> list[dict]:
+        if ev.active():
+            ev.record("S4", "batch", candidate_ids=[c.id for c in batch], retry=retry)
+        replies = experience.merge(hub, card, batch)
+        if ev.active():
+            ev.record(
+                "S4", "proposals", candidate_ids=[c.id for c in batch], retry=retry, replies=replies
+            )
+        return _validate_batch(replies, ids, retry=retry)
+
     try:
-        return _validate_batch(experience.merge(hub, card, batch), ids)
+        return run(retry=False)
     except ModelError:
-        return _validate_batch(experience.merge(hub, card, batch), ids, retry=True)
+        return run(retry=True)
 
 
 def _merge_replies(
@@ -312,7 +324,9 @@ def _prepare_experience(
         time=draft["chat_time"],
         **raw,
     )
-    if experience_prefilter_enabled():
+    prefilter = experience_prefilter_enabled()
+    before_filter = ev.candidate_refs(candidates) if ev.active() else []
+    if prefilter:
         candidates = _relevant_cards(hub, card, candidates)
     replies = _merge_replies(hub, card, candidates)
     by_id = {c.id: c for c in candidates}
@@ -331,8 +345,13 @@ def _prepare_experience(
                 key: experience.redact(val) for key, val in merged.items() if isinstance(val, str)
             }
         action, guard_reason = experience.guard(action, card, target, merged)
+        if guard_reason:
+            ev.record(
+                "S4", "guard", target_id=reply.get("target_id"), reason=guard_reason, action=action
+            )
         if action in (EXP_UPDATE, EXP_REFUTE) and not _merge_gate(hub, card, target, merged):
             warnings.append(f"GATE_REJECTED:{draft['draft_id']}")
+            ev.record("S4", "guard", target_id=reply.get("target_id"), reason="gate_rejected")
             separate = True
             continue
         operations.append((action, target, merged, reply["reason"] or guard_reason))
@@ -409,6 +428,26 @@ def _prepare_experience(
         if keys:
             result["anchor_keys"] = sorted(keys)
         changed[key] = result
+    if ev.active():
+        ev.record(
+            "S4",
+            "merge",
+            prefilter=prefilter,
+            before_filter=before_filter,
+            after_filter=ev.candidate_refs(candidates),
+            suggestions=replies if candidates else [],
+            skip_reason=None if candidates else "no_candidates",
+            actions=[
+                {
+                    "action": op,
+                    "target_id": target.id if target else None,
+                    "entry_id": card.id if op in (EXP_ADD, "add_opposed") else target.id,
+                    "reason": reason,
+                }
+                for op, target, _, reason in operations
+            ],
+            changes=ev.changes(rows, changed),
+        )
     return changed
 
 
@@ -456,6 +495,10 @@ def prepare_experiences(
     written = {}
     changed = {}
     new_ids = []
+    inventory = ev.inventory()
+    unfiled = (
+        {a["topic"]["id"] for a in assignments if a.get("topicless")} if ev.active() else set()
+    )
     for ep, draft in sorted(
         work.values(),
         key=lambda pair: (time_key(pair[1].get("chat_time")), pair[0]["id"], pair[1]["draft_id"]),
@@ -484,15 +527,36 @@ def prepare_experiences(
             for k in ids
             if k in rows and not experience_retired(rows[k])
         ]
-        updates = _prepare_experience(
-            hub, ep, draft, scope, rows, candidates, [ep, *(snapshots[t] for t in scope)], warnings
-        )
+        with ev.scope(
+            episode_id=ep["id"],
+            draft_id=did,
+            origin_task_id=draft.get("origin_task_id"),
+            unfiled=bool(assigned & unfiled),
+            retry="retry_entry_ids" in draft,
+        ):
+            if ev.active():
+                ev.record("S4", "inventory", cards=inventory, topic_ids=scope, mode=mode)
+            updates = _prepare_experience(
+                hub,
+                ep,
+                draft,
+                scope,
+                rows,
+                candidates,
+                [ep, *(snapshots[t] for t in scope)],
+                warnings,
+            )
         for key, row in updates.items():
             if key not in owners:
                 new_ids.append(key)
             owner = owners.setdefault(key, scope[0])
             if owner in recalled:
                 revised.setdefault(owner, set()).add(ep["id"])
+            if ev.active():
+                if experience_retired(row):
+                    inventory.pop(key, None)
+                else:
+                    inventory[key] = row.get("version", 1)
             rows[key] = changed[key] = row
         written[did] = {"kind": "experience", "episode_id": ep["id"], "entries": sorted(updates)}
     # Do not remove the unchanged copy from another Topic's diff: a removal is a DELETE.

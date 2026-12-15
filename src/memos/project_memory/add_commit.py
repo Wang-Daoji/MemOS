@@ -36,6 +36,7 @@ from memos.project_dbs.postgres_writer import (
     write_change_set,
     write_unfiled_entries,
 )
+from memos.project_memory import add_eval_log as ev
 
 from .add_evidence import message_witnesses, text_at
 from .add_layout import aware_time, current_schema, load_topics, mark_topics, vector_values
@@ -247,7 +248,11 @@ def _write_topics(
         # the conclusions and lessons are readable and recallable. When Formation files the
         # Episode, these stand-ins are dropped and its Drafts merge into the real Topic.
         create = build_create(edit["topic"], vectors=edit.get("item_embeddings"))
-        write_unfiled_entries(cursor, space, create.entries, schema=current_schema(cursor))
+        written = write_unfiled_entries(
+            cursor, space, create.entries, schema=current_schema(cursor)
+        )
+        if ev.active():
+            ev.unfiled_ids(edit["topic"].get("experiences", []), create.entries, written)
     for edit in edits:
         vector = edit.get("embedding")
         model = edit.get("embedding_model_id") if vector is not None else None
@@ -493,6 +498,9 @@ def _set_staged(
     end = AddOutcome(end)
     if end == AddOutcome.COMMITTED and not topic_id:
         raise ValueError("A moved Episode needs its Topic")
+    ev.record(
+        "S3", "staging", episode_id=episode_id, staged=staged, cleared=end == AddOutcome.SKIPPED
+    )
     drops_drafts = ", drafts = '[]'::JSONB" if end == AddOutcome.SKIPPED else ""
     cursor.execute(
         f"""UPDATE add_jobs SET update_time = %s{drops_drafts},
@@ -570,6 +578,14 @@ def _finalize_episode(
         }
         if persist["staged"]["status"] in ("archived", "long_unassigned"):
             receipt["outcome"] = "skipped"
+    ev.record(
+        "S3",
+        "receipt",
+        episode_id=episode["id"],
+        topic_ids=linked,
+        staged=persist.get("staged"),
+        cleared=receipt["outcome"] == "skipped",
+    )
     # The stage itself is the queue's (advance_job); this is the receipt. The outcome is
     # derived from the columns: Topic ids mean committed; an Episode left in the Default Topic
     # is staged with its Drafts, or skipped when it was archived and lost them.
@@ -712,6 +728,7 @@ def commit_changeset(cursor: Any, episode_id: str, changeset: dict, *, key: str)
         if formation:
             _advance_formation(cursor, space, now)
     receipt = _finalize_episode(cursor, changeset, current, key, ids, created, now)
+    ev.failed_entries(failures)
     if failures:
         # The failed entries go back to the merge (Stage 2), with the rest already committed.
         receipt["entries_failed"] = failures
@@ -776,6 +793,7 @@ def commit_formation(store: PostgresAddStore, changeset: dict) -> dict:
                 if u["topic_id"]
             },
         }
+        ev.failed_entries(failures)
         if failures:
             result["entries_failed"] = failures
         if attachment:

@@ -29,6 +29,7 @@ from typing import Any, Protocol
 import requests
 
 from memos.llms.usage import CHAT, expect_usage
+from memos.project_memory import add_eval_log as ev
 
 from .config import jev_configs
 from .prompts import JUDGE_LLM
@@ -192,11 +193,13 @@ class LLMBackend:
         messages.append({"role": "user", "content": user})
         last: Exception | None = None
         model = getattr(getattr(self.llm, "config", None), "model_name_or_path", None)
-        for _ in range(self.retries + 1):
+        for retry in range(self.retries + 1):
             try:
                 # Backends that do not meter provider usage still count as a usage-less call.
                 with expect_usage(CHAT, model if isinstance(model, str) else None):
                     raw = self.llm.generate(messages)
+                if scope == "episode.extract.experience":
+                    ev.record("S2", "raw", raw=raw, parse_attempt=retry)
                 if scope == "exp.merge":
                     result = json.loads(_FENCE.sub("", raw.strip()))
                     if not isinstance(result, list) or not result:

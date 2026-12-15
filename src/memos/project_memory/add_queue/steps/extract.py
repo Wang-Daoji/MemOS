@@ -15,6 +15,7 @@ from datetime import timedelta
 from typing import Any
 
 from memos.project_dbs.item import AddJob, AddStage, JsonPart
+from memos.project_memory import add_eval_log as ev
 from memos.project_memory.add_attachments import ensure_attachments
 from memos.project_memory.add_commit import EpisodeFenceError
 from memos.project_memory.add_extraction import extract_episode, jsonable
@@ -160,6 +161,15 @@ class ExtractStep(AddStep):
                     draft_id = draft.get("draft_id")
                     if draft_id in reasons and draft_id not in repaired:
                         repaired[draft_id] = repair_draft(self.ctx.hub, draft, reasons[draft_id])
+                        if draft.get("kind") == "experience":
+                            ev.record(
+                                "S2",
+                                "repair",
+                                episode_id=episode.get("id"),
+                                draft_id=draft_id,
+                                reason=reasons[draft_id],
+                                draft=repaired[draft_id],
+                            )
         for assignment in plan.get("assignments") or []:
             for episode in assignment.get("episodes") or []:
                 drafts = []

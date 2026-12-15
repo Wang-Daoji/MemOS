@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING, Any
 
 from memos.log import get_logger
+from memos.project_memory import add_eval_log as ev
 from memos.project_memory.add_evidence import anchor_keys, collect_anchors, unwitnessed_tokens
 from memos.project_memory.add_limits import LIMITS, cut_at_sentence
 from memos.project_memory.config import enabled_entry_types
@@ -166,7 +167,8 @@ def _kind(
                 "expected": "drafts array (use [] when empty)",
             }
         inputs = {**model_inputs, "validation_errors": errors} if errors else model_inputs
-        output = hub.write(spec.SCOPE, prompt, inputs)
+        with ev.scope(window=(model_inputs.get("window") or {}).get("index", 1), call=attempt):
+            output = hub.write(spec.SCOPE, prompt, inputs)
         raw = output.get("drafts")
         if not isinstance(raw, list):
             if attempt + 1 == _EXTRACTION_ATTEMPTS:
@@ -174,7 +176,8 @@ def _kind(
             schema_error = True
             continue
         schema_error = False
-        drafts, notes = _verify_drafts(raw, kinds=frozenset({kind}), **verify)
+        with ev.scope(window=(model_inputs.get("window") or {}).get("index", 1), call=attempt):
+            drafts, notes = _verify_drafts(raw, kinds=frozenset({kind}), **verify)
         # Another type's draft is not this call's to repair: it neither counts as a drop here
         # nor is it fed back.
         foreign = sum(
@@ -319,6 +322,7 @@ def _gate_experiences(
     kept = []
     for draft in drafts:
         if draft["kind"] == "experience" and not gates.keeps_experience(answers, draft):
+            ev.record("S2", "filter", draft_id=draft["draft_id"], reason="gate_rejected")
             notes.append(
                 {
                     "kind": draft["kind"],
@@ -332,6 +336,7 @@ def _gate_experiences(
         if draft["kind"] == "experience" and draft["card"].get("why"):
             answer = answers.get(f"why:{draft['draft_id']}")
             if answer is None or not answer.is_yes:
+                ev.record("S2", "filter", draft_id=draft["draft_id"], reason="why_gate_rejected")
                 draft["card"]["why"] = None
         kept.append(draft)
     return kept, len(drafts) - len(kept)
@@ -380,6 +385,7 @@ def extract_episode(
         "carry": None,
     }
     if not messages or all(_GREETING.fullmatch(m.get("content") or "") for m in messages):
+        ev.record("S2", "drafts", drafts=[], reason="empty_or_greeting")
         return result
 
     # The Agent's notes are a separate input only while experience is extracted at all.
@@ -503,6 +509,7 @@ def extract_episode(
             if not (finished >= set(kinds) and summary_done) and gates.chatter(
                 getattr(hub, "judge", None), window
             ):
+                ev.record("S2", "filter", window=index, reason="chatter")
                 logger.info("Project Episode window %d is chatter: nothing extracted", index)
                 done = index
                 partial = {}
@@ -656,6 +663,13 @@ def extract_episode(
         windows_done=len(windows),
         carry=carry,
     )
+    if ev.active():
+        ev.record(
+            "S2",
+            "drafts",
+            drafts=[d for d in drafts if d.get("kind") == "experience"],
+            truncated=truncations,
+        )
     if drafts:
         result["extract_status"] = "drafted"
     return result

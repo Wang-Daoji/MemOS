@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from memos.llms.usage import EMBEDDING, expect_usage
 from memos.log import get_logger
+from memos.project_memory import add_eval_log as ev
 
 from .add_acceptance import AddAcceptance
 from .add_algorithm import formation_due, organize_staged
@@ -291,6 +292,13 @@ class EpisodeAddRuntime:
         the commit locks the Space row and rechecks every version it relies on. A forced run
         (flush) ignores back-off and the interval, and does not age staged Episodes.
         """
+        with ev.capture(self.store, space_id, "flush" if force else "formation") as trace:
+            result = self._form_space(space_id, force)
+            if trace and not result.get("ran"):
+                trace.aborted = True
+            return result
+
+    def _form_space(self, space_id: str, force: bool) -> dict[str, Any]:
         outcome: dict[str, Any] = {"space_id": space_id, "ran": False}
         if not force and self._backing_off(space_id):
             return {**outcome, "reason": "BACKING_OFF"}
@@ -357,6 +365,7 @@ class EpisodeAddRuntime:
             try:
                 committed = commit_formation(self.store, changeset)
             except VersionConflictError:
+                ev.merge_conflict()
                 if not plan.get("attachment"):
                     raise
             else:

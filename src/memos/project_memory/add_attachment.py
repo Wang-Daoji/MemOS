@@ -11,6 +11,7 @@ from typing import Any
 
 from memos.project_dbs.item import TopicChangeSet
 from memos.project_dbs.postgres_writer import write_change_set
+from memos.project_memory import add_eval_log as ev
 
 from .add_commit import (
     EpisodeFenceError,
@@ -302,6 +303,16 @@ def _bind(cur: Any, plan: dict, ids: dict, created: list[str], carrier_id: str |
         basis = assignment["topic"]
         tid = ids[basis["id"]]
         eids = [ep["id"] for ep in assignment["episodes"]]
+        if ev.active():
+            for eid in eids:
+                ev.record(
+                    "S3",
+                    "assignment",
+                    episode_id=eid,
+                    topic_id=tid,
+                    created=tid in created,
+                    topic_name=basis.get("topic_name"),
+                )
         if tid in created:
             mark_topics(
                 cur,

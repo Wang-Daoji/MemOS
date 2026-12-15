@@ -9,6 +9,7 @@ from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
 
 from memos.project_dbs.evidence import source_records
+from memos.project_memory import add_eval_log as ev
 
 from .add_evidence import strong_anchor_keys, unwitnessed_tokens
 from .add_extraction import jsonable
@@ -1293,6 +1294,7 @@ def organize_episode(
         "snapshot": {"formation_version": int(space.get("formation_version") or 0)},
         "warnings": [],
     }
+    ev.topics(episode, candidates if all_topics is None else all_topics, candidates, "initial")
     if choices := _choose_topics(
         hub, episode, candidates, instructions=space.get("instructions") or ""
     ):
@@ -1421,6 +1423,9 @@ def _form(
     for ep in staged:
         pending.append(ep)
         pending_candidates.setdefault(ep["id"], recall_candidates(ep, topics))
+    if ev.active():
+        for ep in pending:
+            ev.topics(ep, topics, pending_candidates[ep["id"]], "formation")
     selected = []
     try:
         # A cheap gate decides whether this round has anything new to form at all; when it does

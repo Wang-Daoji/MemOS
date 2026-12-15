@@ -15,6 +15,7 @@ from itertools import groupby
 from typing import Any
 
 from memos.log import get_logger
+from memos.project_memory import add_eval_log as ev
 from memos.project_memory.add_evidence import (
     anchor_keys,
     message_witnesses,
@@ -294,6 +295,7 @@ def _agent_citation_refs(raw: Any, messages: dict[str, dict]) -> list[tuple[dict
 def _note(notes: list[dict] | None, raw: dict, reason: str, **extra: Any) -> None:
     """Record why a draft was dropped or changed; the Episode keeps these as warnings."""
     if notes is not None:
+        ev.filter_reason(reason)
         notes.append(
             {
                 "kind": raw.get("kind"),
@@ -468,9 +470,12 @@ def _draft(
             or not why.strip()
             or why.strip() in (card.get("problem"), card.get("failed_attempt"))
         ):
+            if why is not None:
+                ev.filter_reason("why_invalid_or_duplicate")
             draft["card"]["why"] = None
         elif judge is None and not any(why in excerpt for excerpt in (text, *contextual_text)):
             # Without a judge, keep only an explanation found verbatim in a verified source.
+            ev.filter_reason("why_no_evidence")
             draft["card"]["why"] = None
     if kind in _CITING:
         # Citations point only at anchors this Episode observed; others are noted and dropped.
@@ -606,7 +611,9 @@ def _verify_drafts(
 
     valid = {}
     notes: list[dict] = []
-    for item in raw_drafts:
+    for idx, item in enumerate(raw_drafts):
+        if ev.active() and kinds == {"experience"}:
+            ev.item(idx)
         if not isinstance(item, dict) or not isinstance(item.get("message_id"), str):
             _note(notes, item if isinstance(item, dict) else {}, "invalid_draft_structure")
             continue
@@ -647,6 +654,13 @@ def _verify_drafts(
             episode_messages=by_id,
         )
         if draft:
+            if ev.active() and draft["kind"] == "experience":
+                ev.record(
+                    "S2",
+                    "validated",
+                    draft_id=draft["draft_id"],
+                    duplicate=draft["draft_id"] in valid,
+                )
             valid[draft["draft_id"]] = draft
     return list(valid.values()), notes
 

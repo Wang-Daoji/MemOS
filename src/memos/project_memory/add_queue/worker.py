@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from memos.context.context import ContextThreadPoolExecutor
 from memos.log import get_logger
 from memos.project_dbs.exceptions import LeaseLostError
+from memos.project_memory import add_eval_log as ev
 from memos.project_memory.add_commit import VersionConflictError
 from memos.project_memory.judge import ModelError
 
@@ -107,11 +108,16 @@ class Worker:
     def run_job(self, job: AddJob) -> None:
         """Run one claimed job: run, then advance and save in one transaction."""
         try:
-            result = self.step.run(job)
-            with self.db.transaction(snapshot=False) as tx:
-                # Advance first: the lease is checked before any business write.
-                self.db.advance_job(tx, job, result.target)
-                self.step.save(tx, job, result)
+            with ev.capture(
+                getattr(self.step, "store", None), getattr(job, "space_id", ""), "queue", job
+            ) as trace:
+                result = self.step.run(job)
+                with self.db.transaction(snapshot=False) as tx:
+                    # Advance first: the lease is checked before any business write.
+                    self.db.advance_job(tx, job, result.target)
+                    self.step.save(tx, job, result)
+                if trace and getattr(result, "error", None):
+                    trace.aborted = True
         except LeaseLostError:
             logger.info("Project Add job %s was taken over; result dropped", job.episode_id)
         except RetryLaterError as retry:

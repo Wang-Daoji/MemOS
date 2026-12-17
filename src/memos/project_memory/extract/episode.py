@@ -18,7 +18,7 @@ from memos.log import get_logger
 from memos.project_memory import add_eval_log as ev
 from memos.project_memory.add_evidence import anchor_keys, collect_anchors, unwitnessed_tokens
 from memos.project_memory.add_limits import LIMITS, cut_at_sentence
-from memos.project_memory.config import enabled_entry_types
+from memos.project_memory.config import all_decisions, enabled_entry_types
 from memos.project_memory.judge import ModelError
 
 from . import decision, experience, gates, summary, timeline
@@ -176,6 +176,8 @@ def _kind(
             schema_error = True
             continue
         schema_error = False
+        if kind == decision.KIND and all_decisions():
+            raw = decision.expand_rules(raw)
         with ev.scope(window=(model_inputs.get("window") or {}).get("index", 1), call=attempt):
             drafts, notes = _verify_drafts(raw, kinds=frozenset({kind}), **verify)
         # Another type's draft is not this call's to repair: it neither counts as a drop here

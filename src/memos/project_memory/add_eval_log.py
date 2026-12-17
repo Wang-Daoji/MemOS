@@ -22,6 +22,7 @@ from uuid import uuid4
 from concurrent_log_handler import ConcurrentRotatingFileHandler
 
 from memos.log import get_logger
+from memos.project_dbs import sql
 
 from .experience import redact
 
@@ -127,11 +128,7 @@ def inventory() -> dict[str, int]:
         return {}
     try:
         with t.store.transaction(readonly=True) as cur:
-            cur.execute(
-                """SELECT id, extra->>'item_version' AS version FROM project_entries
-                        WHERE space_id=%s AND status=0 AND entry_type='experience'""",
-                (t.space_id,),
-            )
+            cur.execute(sql.EVAL_EXPERIENCE_INVENTORY, (t.space_id,))
             return {r["id"]: int(r["version"] or 1) for r in cur.fetchall()}
     except Exception as exc:
         _warn(exc)
@@ -161,12 +158,7 @@ def _receipts(t: _Trace, ids: set[str]) -> dict[str, dict]:
     if not ids or t.store is None:
         return {}
     with t.store.transaction(readonly=True) as cur:
-        cur.execute(
-            """SELECT j.episode_id,j.task_ids,e.topic_ids,j.organize_result->'staged' AS staged
-          FROM add_jobs j JOIN episodes e ON e.id=j.episode_id
-          WHERE j.space_id=%s AND j.episode_id=ANY(%s)""",
-            (t.space_id, list(ids)),
-        )
+        cur.execute(sql.EVAL_EPISODE_RECEIPTS, (t.space_id, list(ids)))
         return {r["episode_id"]: dict(r) for r in cur.fetchall()}
 
 

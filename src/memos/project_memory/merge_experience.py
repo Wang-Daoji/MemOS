@@ -228,13 +228,15 @@ def _validate_batch(replies: object, ids: set[str], *, retry: bool = False) -> l
     return replies
 
 
-def _merge_batch(hub: ModelHub, card: ExperienceCard, batch: list[ExperienceCard]) -> list[dict]:
+def _merge_batch(
+    hub: ModelHub, card: ExperienceCard, batch: list[ExperienceCard], lang: str
+) -> list[dict]:
     ids = {candidate.id for candidate in batch}
 
     def run(*, retry: bool) -> list[dict]:
         if ev.active():
             ev.record("S4", "batch", candidate_ids=[c.id for c in batch], retry=retry)
-        replies = experience.merge(hub, card, batch)
+        replies = experience.merge(hub, card, batch, lang=lang)
         if ev.active():
             ev.record(
                 "S4", "proposals", candidate_ids=[c.id for c in batch], retry=retry, replies=replies
@@ -252,8 +254,9 @@ def _merge_replies(
 ) -> list[dict]:
     if not candidates:
         return [{"action": EXP_ADD}]
+    lang = experience.card_language(card)
     if len(candidates) <= _BATCH_SIZE:
-        return _merge_batch(hub, card, candidates)
+        return _merge_batch(hub, card, candidates, lang)
     with ThreadPoolExecutor(max_workers=_MAX_WORKERS) as pool:
         futures = [
             pool.submit(
@@ -262,6 +265,7 @@ def _merge_replies(
                 hub,
                 card,
                 candidates[i : i + _BATCH_SIZE],
+                lang,
             )
             for i in range(0, len(candidates), _BATCH_SIZE)
         ]

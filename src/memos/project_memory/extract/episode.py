@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from memos.log import get_logger
 from memos.project_memory import add_eval_log as ev
+from memos.project_memory._experience_language import episode_language
 from memos.project_memory.add_evidence import anchor_keys, collect_anchors, unwitnessed_tokens
 from memos.project_memory.add_limits import LIMITS, cut_at_sentence
 from memos.project_memory.config import all_decisions, enabled_entry_types
@@ -144,10 +145,15 @@ def _kind(
     kind: str,
     model_inputs: dict[str, Any],
     verify: dict[str, Any],
+    experience_lang: str,
 ) -> tuple[list[dict], list[dict], int]:
     """One entry type of one window, retried on its own while everything was dropped."""
     spec = KINDS[kind]
-    prompt = spec.prompt(_LIMITS)
+    prompt = (
+        experience.prompt(_LIMITS, experience_lang)
+        if kind == experience.KIND
+        else spec.prompt(_LIMITS)
+    )
     drafts: list[dict] = []
     notes: list[dict] = []
     dropped = 0
@@ -201,10 +207,13 @@ def _kind_task(
     kind: str,
     model_inputs: dict[str, Any],
     verify: dict[str, Any],
+    experience_lang: str,
 ) -> tuple[list[dict], list[dict], int]:
     """One kind of a window, with its own follow-up check: decision and timeline drafts pass
     their gate, and both read only what members and the Agent said."""
-    drafts, notes, dropped = _kind(hub, kind, _for_kind(model_inputs, kind), verify)
+    drafts, notes, dropped = _kind(
+        hub, kind, _for_kind(model_inputs, kind), verify, experience_lang
+    )
     if kind == "decision":
         drafts, rejected = _gate_decisions(hub, drafts, notes)
         dropped += rejected
@@ -394,6 +403,7 @@ def extract_episode(
     agent_notes = experience_notes(messages) if "experience" in enabled else []
     prior = _input_rows(previous_messages, [])
     current = _input_rows(messages, anchors, agent_notes)
+    experience_lang = episode_language(current) if experience.KIND in enabled else "en"
     windows = _windows(current, messages, input_budget)
     choices, aliases = (
         _anchor_choices(anchors) if enabled & {"decision", "experience"} else ([], {})
@@ -543,6 +553,7 @@ def extract_episode(
                         kind,
                         model_inputs,
                         verify,
+                        experience_lang,
                     )
                 ] = kind
             summary_error: dict | None = None

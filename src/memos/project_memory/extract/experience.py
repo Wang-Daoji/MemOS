@@ -31,7 +31,7 @@ _PROMPT = (
 可将原文中的具体操作归纳为可复用的做法，保留决定选择和结果的条件。不得把推测写成已发生的事实。原文有依据但尚未验证的具体方案可作为 candidate，不得借用其他方案的成功结果。
 只看到工具名、文件路径或裁剪后的片段时，不猜测缺失的参数和操作。保留仍可核实的部分。原文只支持候选方案时，缺少成功结果不构成丢弃理由。
 一条草稿只回答一个可复用的问题。能独立定位、排查或验收的问题分别抽取。项目事实和成员反馈指向同一做法时，不按来源重复出卡。同一问题的重试、纠正和复验合写一条。先失败后成功时，将失败的操作、条件和表现写入 failed_attempt，将复验证实有效的做法写入 apply_steps。不能仅凭执行顺序认定最后一次尝试有效。
-同一问题在不同条件下有不同做法时，逐一写清条件与动作的对应关系。不能把一个版本或数据规模下的结果推广到未验证的范围。
+同一问题有多种做法时，将原文给出的验收标准与对应的条件和操作一起记录。识别对象和选择做法的依据不同时，分别写明。不得把一次运行的结果推广到未经验证的范围。
 ## experience_notes 使用规则
 experience_notes 是 Agent 在回复里用 <experience_note> 记下的经验，正文中以 [experience_note id] 标出位置。
 把经验笔记当作线索，逐项对照本窗口的成员原话、实际操作和工具结果。无法核实的内容不得写入经验卡。原文明确纠正早先判断时，采用纠正后的结论，保留已证实的失败尝试。
@@ -82,8 +82,8 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
   准确保留原文的判断标准和适用边界。不得自行添加阈值、放宽条件，或用未经验证的近似规则替代原做法。
   若只有失败证据，步骤可写成在已知条件下避开已证实失败的操作；不得补造成功解法。
 - validation（字符串或 null，标为 verified 或 failed_attempt 时必填）：从本段中逐字摘取支持本条结论的连续原话，例如测试或构建结果、明确的评审意见、成员对同一做法的确认；Agent 回复可引用其中明确报告的实际结果。
-  结合上下文核对结果对应的对象、条件和实际操作，从一条消息中摘取能证明该结果的连续原话，可与 quote 来自不同消息。多次尝试时，将结果对应到具体尝试。操作回执可以证明操作完成，其他结论需有相应依据。不得仅凭先后顺序推断因果。
-  失败输出只证明当次失败，旧方案的结果不能验证新建议。只提交命令、无关测试通过或笔记自称有效均不足以作证。不拼接、不补全，找不到对应原话就写 null。
+  核对验证依据所指的对象、条件和操作。多次尝试时，先确认结果属于哪一次尝试，不凭先后顺序推断因果。失败只证明当次失败，操作回执只证明对应操作完成。执行计划、仅提交的命令、旧方案的结果、无关测试通过或笔记自述均不能证明本次做法有效。
+  validation 的来源消息可以不同于 quote 的来源消息。不得拼接或补全引文。找不到对应原话时填 null。
 - signal（标为 verified 或 failed_attempt 时必填）：validation 由什么作证，只能是 test / build / review / user / none，
   按验证事件选择信号。测试、构建和评审分别用 test、build、review。只有成员本人明确确认同一做法才用 user。工具输出或 Agent 转述不能当作成员确认。没有 validation 就写 none。
 - status（可选）：先看 validation 证明了什么。对应信号证实 apply_steps 在所述条件下有效，写 verified；证实该尝试失败且尚无已验证解法，写 failed_attempt；其余有依据、待验证的经验写 candidate。
@@ -173,7 +173,7 @@ Omit process narratives, repeated attempts and disproved guesses. Produce no dra
 You may generalize concrete actions into reusable methods. Preserve the conditions that determine choices and outcomes. Never present speculation as fact. A specific, grounded but unverified proposal can be a candidate. Never attribute another method's success to it.
 When only a tool name, file path or truncated fragment is visible, do not guess missing parameters or actions. Keep what can still be verified. A grounded candidate may be retained even without a successful result.
 Answer one reusable question per draft. Separate issues that can be located, diagnosed or checked independently. When project facts and member feedback refer to the same practice, do not duplicate the card by source. Combine retries, corrections and retests of the same problem. If failure precedes success, record the failed action, conditions and symptoms in failed_attempt and the successfully retested method in apply_steps. Order alone cannot establish that the last attempt worked.
-For different methods under different conditions, map each condition to its action. Do not extrapolate results for one version or data volume beyond what was verified.
+When a problem has several solutions, record each acceptance criterion given in the source alongside the conditions and action it applies to. If identifying the object and choosing the method depend on different criteria, state them separately. Do not generalize a single run’s result beyond the verified scope.
 ## Using experience_notes
 experience_notes are lessons recorded by the Agent in replies using <experience_note>. The message marks their locations with [experience_note id].
 Treat notes as leads. Check each point against members' words, actual actions and tool results in this window. Exclude anything unverifiable. When the source explicitly corrects an earlier judgment, use the corrected conclusion and retain documented failed attempts.
@@ -224,8 +224,8 @@ Use only the nine fixed field names below. Omit system-managed fields such as co
   Preserve the source's exact criteria and scope. Never invent thresholds, relax conditions or substitute an unverified approximation.
   With only failure evidence, steps may describe avoiding the proven failure under known conditions. Never fabricate a successful solution.
 - validation (string or null, required for verified or failed_attempt): copy a continuous verbatim passage from this Episode supporting the conclusion, such as a test or build result, explicit review feedback or member confirmation of the same method. An Agent reply may be quoted for an actual result it explicitly reports.
-  Check the object, conditions and action in context. Copy a continuous passage proving the result from one message, which may differ from the source of quote. Match each result to its specific attempt. An acknowledgment can establish completion of an operation. Other claims need corresponding evidence. Sequence alone cannot establish causation.
-  Failure output proves only that attempt failed. Results for an old method cannot verify a new proposal. A submitted command alone, unrelated passing tests or a note claiming success are insufficient. Never splice or fill gaps. Use null if no matching passage exists.
+  Check the object, conditions and operation the evidence refers to. For repeated attempts, identify which attempt produced each result. Never infer causation from sequence alone. Failure proves only that the specific attempt failed. An acknowledgment establishes only that the corresponding operation completed. An execution plan, a command merely submitted, results for an earlier method, unrelated passing tests or a note claiming success cannot prove this method worked.
+  The source message for validation may differ from that for quote. Never splice or complete excerpts. Use null if no matching passage exists.
 - signal (required for verified or failed_attempt): the source of validation, one of test / build / review / user / none.
   Use test, build or review for the corresponding verification event. Use user only when a member explicitly confirms the same method. Tool output or an Agent's paraphrase cannot count as member confirmation. Use none without validation.
 - status (optional): first check what validation proves. Use verified when the corresponding signal establishes that apply_steps worked under the stated conditions, failed_attempt for a proven failure with no verified solution, and candidate for other grounded lessons awaiting verification.

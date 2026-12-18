@@ -198,3 +198,23 @@ def test_adoption_uses_the_original_proposal_across_windows(quote):
         assert result["drafts"][0]["context_refs"][0]["message_id"] == "m3"
     else:
         assert not result["drafts"]
+
+
+@pytest.mark.parametrize(
+    ("lang", "extract_rules", "merge_rules"),
+    [
+        ("zh", ("识别对象和选择做法", "执行计划"), ("已有的验收标准", "回退方法")),
+        (
+            "en",
+            ("identifying the object", "execution plan"),
+            ("existing acceptance criteria", "fallback procedures"),
+        ),
+    ],
+)
+def test_experience_rules_cover_branch_specific_evidence_and_merges(
+    lang, extract_rules, merge_rules
+):
+    extraction = experience.prompt({"experience_limit": "123"}, lang)
+    merge = prompts.EXP_MERGE_EN if lang == "en" else prompts.EXP_MERGE
+    assert all(rule in extraction for rule in extract_rules)
+    assert all(rule in merge for rule in merge_rules)

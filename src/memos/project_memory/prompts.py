@@ -168,7 +168,7 @@ EXP_MERGE = r"""你在维护团队的经验库。请将一张新卡片与本批�
 - 以旧卡为底稿，优先遵守下文对已验证旧卡的保护规则，只改新信息直接影响且允许修改的内容。若两种做法适用条件不同，在 apply_conditions 中区分条件，在允许改写的 apply_steps 中分别对应各自的做法。
 - 补充项目事实时，把下次可直接使用的入口、职责或依赖关系写进 apply_steps，把影响其成立的限制写进 apply_conditions。只补充与当前问题有关且允许修改的内容，不扩大已验证范围。
 - 同一条件下两种做法都被证明可行：两种做法都写进 apply_steps。
-- 两种做法可以并用时，共同步骤只写一次，保留各自的前提和独有步骤。允许合入的新操作要写到 apply_steps，不能只在 why 或 problem 中提到。
+- 两种做法可以并用时，共同步骤只写一次。将允许合入的独有操作写进 apply_steps，并保留各自的前提和已有的验收标准。不要把一种做法的输入限制或结果要求套到另一种上。
 - 新卡片的 status 为 failed_attempt 时，只补充与同一问题有关的失败条件、操作和结果，写入 failed_attempt 并去重。失败证据不能证明另一种解法成功。
 - 若旧卡为 verified，新卡未验证成功，只允许补充有依据的不适用条件和失败记录。原样保留 task、problem、apply_steps、why、validation。
 - 允许更新 why 时，只保留输入中有依据的取舍。新卡片未提及旧限制，不代表限制已失效。若证据明确表明某项限制只适用于旧版本，注明版本边界，保留仍然适用的部分。
@@ -187,7 +187,7 @@ EXP_MERGE = r"""你在维护团队的经验库。请将一张新卡片与本批�
 - apply_steps 最多 8 步，每步一句。按适用条件合并重复动作，保留影响结果的参数、顺序、边界和例外。写清执行什么操作、如何判断结果。
 - 每张符合动作条件的旧卡只返回一个动作。target_id 必须来自本批且不得重复。只有普通 add 的 target_id 为 null。
 - 每个动作只使用新卡片和该动作指向的已有卡片，不得混入其他候选的内容。
-- 输出前逐卡核对。先检查旧卡仍有效的条件、步骤和验收标准是否保留，再检查新卡允许合入的独有信息是否写进对应字段。按每种条件核对做法、原因与证据，消除矛盾，不扩大验证范围。避免把同一条通用建议写入多张无关的卡。不要输出核对过程。
+- 写回前逐卡核对。检查旧卡仍有效的条件、步骤、验收标准和回退方法是否保留，新卡允许合入的独有信息是否写入对应字段。核对各分支的做法、原因和证据，不把可选做法写成必需条件，不扩大验证范围。纠正结论后，同步修正其他字段中仍将失效做法列为有效建议的表述，保留真实的失败记录。避免把同一条通用建议写入多张无关的卡。不要输出核对过程。
 - 输出 card 时给全字段（task、problem、apply_conditions、failed_attempt、apply_steps、
   why、validation），共 7 个字段。task、problem、apply_steps 为非空字符串。其余字段为字符串或 null。
 - 只改证据支持的部分。新卡片没提到的字段沿用旧值。已有内容被明确证据推翻时，改写为有依据的新结论，保留仍然成立的部分。可选字段原本没有内容时填 null，除上述候选卡纠正时的 validation 外，不得通过 null 删除已有内容。
@@ -279,7 +279,7 @@ For example, an old card verifies export of 100,000 orders. Failure at 1,000,000
 - Start with the existing card. Prioritize the protection for verified cards below. Change only permitted content directly affected by new information. For methods with different conditions, distinguish them in apply_conditions and map each to its method in apply_steps where rewriting is allowed.
 - When supplementing project facts, put reusable entry points, responsibilities or dependencies in apply_steps and restrictions on their applicability in apply_conditions. Add only relevant, permitted information and do not extend the scope of verification.
 - If both methods are proven under the same conditions, include both in apply_steps.
-- For compatible methods, state common steps once and keep each method's prerequisites and unique steps. Include allowed new operations in apply_steps. Mentioning them only in why or problem is insufficient.
+- For compatible methods, state shared steps once. Put permitted method-specific actions in apply_steps and retain each method's prerequisites and existing acceptance criteria. Do not apply one method's input restrictions or required outcomes to another.
 - When the new status is failed_attempt, add only the failure conditions, operations and results relevant to the same problem. Deduplicate these in failed_attempt. Failure evidence cannot establish that another solution succeeded.
 - If the existing card is verified and the new card lacks verified success, add only supported exclusions and failure records. Preserve task, problem, apply_steps, why and validation exactly.
 - When changing why is allowed, keep only supported trade-offs. Omission of a previous restriction does not invalidate it. If evidence clearly limits a restriction to an older version, specify that boundary and keep whatever still applies.
@@ -298,7 +298,7 @@ For example, an old card verifies export of 100,000 orders. Failure at 1,000,000
 - Use at most 8 steps in apply_steps, one sentence each. Consolidate repeated actions by condition. Preserve parameters, order, boundaries and exceptions affecting the outcome. Specify the operation and how to judge the result.
 - Return one action per qualifying existing card. Use each target_id at most once and only from this batch. Only ordinary add has a null target_id.
 - For each action use only the new card and its target. Never mix in other candidates.
-- Before output, check each card. First ensure still-valid conditions, steps and acceptance criteria are preserved. Then check that permitted unique information from the new card is in the corresponding fields. For each condition, reconcile methods, reasons and evidence without expanding verified scope. Avoid repeating one generic recommendation across unrelated cards. Omit the checks from output.
+- Before writing back, check each card. Preserve still-valid conditions, steps, acceptance criteria and fallback procedures from the existing card. Check that permitted unique information from the new card appears in the corresponding fields. Reconcile methods, reasons and evidence for each branch. Do not turn options into requirements or expand the verified scope. After correcting a conclusion, revise any other fields that still recommend the invalidated method while preserving records of actual failures. Avoid repeating a generic recommendation across unrelated cards. Omit these checks from the output.
 - When returning a card, supply all 7 fields (task, problem, apply_conditions, failed_attempt, apply_steps,
   why, validation). task, problem and apply_steps must be nonempty strings. The rest are strings or null.
 - Change only what evidence supports. Keep old values for fields unaddressed by the new card. Replace explicitly disproved content with supported conclusions and retain what remains valid. Use null for empty optional fields. Never erase content with null except for validation in the candidate correction above.

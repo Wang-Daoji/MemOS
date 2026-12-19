@@ -246,29 +246,37 @@ def test_experience_requires_a_material_benefit_before_extraction(
 
 
 @pytest.mark.parametrize(
-    ("lang", "decision", "timeline", "boundary", "rephrasing"),
+    ("lang", "decision", "timeline", "boundary", "feedback", "exclusion", "checks", "discard"),
     [
         (
             "zh",
             "包括适用范围、例外以及后续变更、撤销或恢复",
             "成员或 Agent 明确报告、可以核对的项目进展",
-            "不得把 decision 或 timeline 本身抽成 experience",
-            "改写成「下次应该这样做」，仍然不算经验",
+            "先判断信息属于哪类记忆，再判断其复用价值",
+            "③ 人类反馈",
+            "团队决策（decision）或任务进展（timeline）的，一律不得抽取为经验",
+            "## 输出前核验",
+            "复述团队决策（decision）或任务进展（timeline），就删除该草稿",
         ),
         (
             "en",
             "scope, exceptions and subsequent changes, withdrawals or reinstatements",
             "verifiable project progress explicitly reported by a member or the Agent",
-            "Do not extract a decision or timeline entry itself as an experience",
-            "as “do this next time” does not make it an experience",
+            "Identify the memory type before assessing reuse value",
+            "3. Human feedback",
+            "never extract a team decision (decision) or task progress (timeline) as an experience",
+            "## Checks before output",
+            "Discard it if it merely restates a team decision (decision) or task progress (timeline)",
         ),
     ],
     ids=["zh", "en"],
 )
 def test_experience_prompt_distinguishes_team_rules_and_progress(
-    lang, decision, timeline, boundary, rephrasing
+    lang, decision, timeline, boundary, feedback, exclusion, checks, discard
 ):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     assert decision in system
     assert timeline in system
-    assert system.index("- experience") < system.index(boundary) < system.index(rephrasing)
+    assert system.index("- experience") < system.index(boundary) < system.index(feedback)
+    assert system.index(feedback) < system.index(exclusion) < system.index(checks)
+    assert discard in system.split(checks)[1]

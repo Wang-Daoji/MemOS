@@ -220,3 +220,26 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
     merge = prompts.EXP_MERGE_EN if lang == "en" else prompts.EXP_MERGE
     assert all(rule in extraction for rule in extract_rules)
     assert all(rule in merge for rule in merge_rules)
+
+
+@pytest.mark.parametrize(
+    ("lang", "comparison", "cost", "quality", "threshold"),
+    [
+        ("zh", "拥有这条记忆与没有这条记忆", "【显著】减少", "【显著】提高", "至少一项有明确依据"),
+        (
+            "en",
+            "with and without this memory",
+            "SIGNIFICANTLY reduce",
+            "SIGNIFICANTLY improve",
+            "at least one",
+        ),
+    ],
+)
+def test_experience_requires_a_material_benefit_before_extraction(
+    lang, comparison, cost, quality, threshold
+):
+    system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
+    instructions, empty_result, _ = system.partition('{"drafts":[]}')
+    assert empty_result
+    for rule in (comparison, cost, quality, threshold):
+        assert rule in instructions

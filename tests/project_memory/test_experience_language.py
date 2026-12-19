@@ -243,3 +243,32 @@ def test_experience_requires_a_material_benefit_before_extraction(
     assert empty_result
     for rule in (comparison, cost, quality, threshold):
         assert rule in instructions
+
+
+@pytest.mark.parametrize(
+    ("lang", "decision", "timeline", "boundary", "rephrasing"),
+    [
+        (
+            "zh",
+            "包括适用范围、例外以及后续变更、撤销或恢复",
+            "成员或 Agent 明确报告、可以核对的项目进展",
+            "不得把 decision 或 timeline 本身抽成 experience",
+            "改写成「下次应该这样做」，仍然不算经验",
+        ),
+        (
+            "en",
+            "scope, exceptions and subsequent changes, withdrawals or reinstatements",
+            "verifiable project progress explicitly reported by a member or the Agent",
+            "Do not extract a decision or timeline entry itself as an experience",
+            "as “do this next time” does not make it an experience",
+        ),
+    ],
+    ids=["zh", "en"],
+)
+def test_experience_prompt_distinguishes_team_rules_and_progress(
+    lang, decision, timeline, boundary, rephrasing
+):
+    system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
+    assert decision in system
+    assert timeline in system
+    assert system.index("- experience") < system.index(boundary) < system.index(rephrasing)

@@ -22,8 +22,13 @@ _PROMPT = (
 用中文撰写 content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
 """
     + BACKGROUND.replace(
-        "排查或试错之后可以复用的经验。",
-        "有原文依据、可在同类任务中复用且满足上述共同条件的项目知识与事实、Agent 执行和试错中总结的有效做法与失败教训，以及人类反馈中对执行方式的纠正与改进。",
+        """- decision：成员确定下来、团队要照着做的做法；
+- timeline：Agent 明确报告、可以核对的进展；
+- experience：排查或试错之后可以复用的经验。""",
+        """- decision：由成员明确制定或采纳、对团队持续有效的项目规则与约定，包括适用范围、例外以及后续变更、撤销或恢复；
+- timeline：成员或 Agent 明确报告、可以核对的项目进展，说明任务或交付物实际发生了什么变化、达到了什么状态；
+- experience：有原文依据、可在同类任务中复用且满足上述共同条件的项目知识与事实、Agent 执行和试错中总结的有效做法与失败教训，以及人类反馈中对执行方式的纠正与改进。
+【经验抽取边界】不得把 decision 或 timeline 本身抽成 experience。把「团队要求这样做」或「这次这样做了」改写成「下次应该这样做」，仍然不算经验。""",
     ).replace(
         "因此每条草稿都必须在输入消息里找得到依据；宁可少抽一条，也不要补写、推断或凑数。",
         "每条草稿都必须有输入消息作为依据。不得补写原文没有的事实、操作、原因或结果。允许根据已有事实合理判断这条经验的未来复用价值。宁可少抽，也不凑数。",
@@ -152,9 +157,10 @@ Apply this requirement to every type of experience. If nothing qualifies, return
 Write content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
 ## Background
 Project memory records facts shared by a team working on a code project. Each Add extracts three types of entries from the conversation:
-- decision: a practice a member has settled on for the team to follow.
-- timeline: verifiable progress explicitly reported by the Agent.
+- decision: a standing project rule or agreement explicitly established or adopted by a member for the team, including its scope, exceptions and subsequent changes, withdrawals or reinstatements.
+- timeline: verifiable project progress explicitly reported by a member or the Agent, describing what actually changed in a task or deliverable and what state it reached.
 - experience: source-backed knowledge and practices that meet the requirements above and can be reused on similar tasks. These include project knowledge and facts, effective methods and lessons from the Agent’s attempts and failures, and corrections or improvements to execution based on human feedback.
+【Experience extraction boundary】 Do not extract a decision or timeline entry itself as an experience. Rephrasing “the team requires this” or “we did this on the current task” as “do this next time” does not make it an experience.
 An Episode covers a task from the initial request to completion. Long Episodes are split at Turn boundaries into windows, each extracted separately.
 Drafts are checked before storage. The code verifies message_id, quote and values in content. Drafts that fail may be returned for revision or discarded.
 Ground every draft in the input messages. Never add facts, actions, causes or outcomes absent from the source. You may reason from established facts about the value of reusing this experience in the future. Prefer fewer drafts to filling a quota.

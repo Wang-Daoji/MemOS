@@ -100,6 +100,8 @@ def test_experience_template_contract():
         draft = example["drafts"][0]
         assert draft["card"]["validation"] in draft["quote"]
         assert draft["card"]["signal"] == "test" and draft["card"]["status"] == "verified"
+        assert ("出现次数" if lang == "zh" else "occurrences") in draft["card"]["apply_steps"]
+        assert ("第③项" if lang == "zh" else "criterion 3") in system
         assert "…[省略]…" in system
         assert ("in English" if lang == "en" else "用中文") in system
 
@@ -233,52 +235,40 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
 
 
 @pytest.mark.parametrize(
-    ("lang", "comparison", "cost", "quality", "threshold"),
-    [
-        ("zh", "拥有这条记忆与没有这条记忆", "【显著】减少", "【显著】提高", "至少一项有明确依据"),
-        (
-            "en",
-            "with and without this memory",
-            "SIGNIFICANTLY reduce",
-            "SIGNIFICANTLY improve",
-            "at least one",
-        ),
-    ],
-)
-def test_experience_requires_a_material_benefit_before_extraction(
-    lang, comparison, cost, quality, threshold
-):
-    system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
-    instructions, empty_result, _ = system.partition('{"drafts":[]}')
-    assert empty_result
-    for rule in (comparison, cost, quality, threshold):
-        assert rule in instructions
-
-
-@pytest.mark.parametrize(
-    ("lang", "example", "checks", "discard"),
+    ("lang", "required", "cost", "quality", "estimate", "fragment", "checks", "discard"),
     [
         (
             "zh",
-            "例如，预估复用这条经验能省去超过 8 次 Agent 与工具的交互，或节省超过 2,000 Token，或避免",
+            "必须至少满足以下一项",
+            ("超过 8 次", "超过 2,000 Token"),
+            "不易察觉的关键错误",
+            "无法判断时，该项不算满足",
+            "仅当可核实的部分仍满足准入条件时",
             "## 输出前核验",
-            "说不清哪条信息能省去哪段工作或避免哪个具体错误，就删除该独立草稿",
+            "找不到依据支持其中任何一项，就删除该草稿",
         ),
         (
             "en",
-            "For example, reusing an experience might save more than 8 interactions between the Agent and tools, save more than 2,000 tokens, or prevent",
+            "must meet at least one",
+            ("more than 8 interactions", "more than 2,000 tokens"),
+            "a critical mistake that is easy to miss",
+            "If you cannot tell, that criterion is not met",
+            "only if the verifiable part still meets",
             "## Checks before output",
-            "what work it would save or what specific error it would prevent",
+            "Discard the draft if the source supports none of these criteria",
         ),
     ],
     ids=["zh", "en"],
 )
-def test_experience_prompt_gives_alternative_examples_and_rechecks_benefit(
-    lang, example, checks, discard
+def test_experience_requires_and_rechecks_significant_benefit(
+    lang, required, cost, quality, estimate, fragment, checks, discard
 ):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
-    assert example in system.partition('{"drafts":[]}')[0]
-    assert discard in system.partition(checks)[2]
+    instructions, _, review = system.partition(checks)
+    for rule in (required, *cost, quality, estimate, fragment):
+        assert rule in instructions
+    for rule in (*cost, discard, '{"drafts":[]}'):
+        assert rule in review
 
 
 @pytest.mark.parametrize(

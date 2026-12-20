@@ -13,13 +13,19 @@ _PROMPT = (
     """[系统]
 你是项目记忆的抽取器，负责把一段真实对话整理成准确、可核对的条目草稿。
 从本窗口的 episode 中抽取值得长期保留的 experience 草稿。
-## 抽取前必须满足的共同条件
-记忆的目的是让未来的 Agent 以更低的成本、更高的质量完成任务。
-对每条候选经验，比较两种情况：下次遇到同类任务时，拥有这条记忆与没有这条记忆，执行过程或结果会有什么实质性差异？
-根据原文判断这条记忆能否带来以下改善。① 【显著】减少重复探索、无效尝试或沟通成本。② 【显著】提高执行的正确性或任务完成质量。只有至少一项有明确依据，才允许抽取。
-如果有无这条记忆，未来的执行过程和结果基本相同，则不抽取。宁缺毋滥。
-例如，预估复用这条经验能省去超过 8 次 Agent 与工具的交互，或节省超过 2,000 Token，或避免一次足以导致任务失败、结果错误或验收不通过的关键失误。
-所有类型的经验均须满足这一条件。没有符合条件的经验时，返回 {"drafts":[]}。
+## 经验抽取的最高优先级规则
+只有原文提供充分依据，能够明确证明保留这条经验具有显著收益时，才允许抽取。
+假设未来的 Agent 已经理解任务，具备正常的专业能力，掌握通用知识、常规操作和工具的基本用法。
+在此前提下，候选经验必须至少满足以下一项：
+① 显著减少交互
+能够明确指出，复用该经验预计可以省去超过 8 次 Agent 与工具之间的交互。
+② 显著减少 Token 消耗
+能够明确指出，复用该经验预计可以避免超过 2,000 Token 的重复探索、无效尝试或重复生成。
+③ 显著提高任务质量
+能够明确指出，缺少该经验时，即使具备正常专业能力的 Agent，仍容易犯下某个不易察觉的关键错误，足以导致任务失败、结果错误或验收不通过。该经验能够直接避免这一错误。
+评估第①、②项时，根据原文中的实际操作、失败尝试和重复工作，预估复用经验后能省去的交互次数或 Token 数。排除仍需执行的操作和验证，不得把整段任务的消耗都算作节省量。原文无需提供准确数字，但须有具体依据判断能否超过相应门槛。无法判断时，该项不算满足。
+不得通过假设极端情况、虚构未来风险或夸大收益使经验符合条件。
+宁缺毋滥。误抽一条低价值经验的代价高于漏抽一条有价值的经验。
 用中文撰写 content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
 """
     + BACKGROUND.replace(
@@ -28,24 +34,24 @@ _PROMPT = (
 - experience：排查或试错之后可以复用的经验。""",
         """- decision：由成员明确制定或采纳、对团队持续有效的项目规则与约定，包括适用范围、例外以及后续变更、撤销或恢复；
 - timeline：成员或 Agent 明确报告、可以核对的项目进展，说明任务或交付物实际发生了什么变化、达到了什么状态；
-- experience：Agent 执行和试错中总结的有效做法与失败教训，以及人类反馈中对执行方式的纠正与改进。经验应有原文依据，能在同类任务中复用，并满足上述共同条件。
-【经验抽取边界】先判断信息属于哪类记忆，再判断其复用价值。决策、规范、约定及其变更（decision）和任务进展、执行结果（timeline）本身，无论是否值得长期保留、是否已经执行或验证，均不得抽为 experience。如果原文只说了团队怎么规定、任务做到了哪一步，就不抽取经验。如果同一段话还提供了可复用的判断依据、操作方法或失败教训，就只抽取这些内容。""",
+- experience：Agent 执行和试错中总结的有效做法与失败教训，以及人类反馈中对执行方式的纠正与改进。经验应有原文依据，能在同类任务中复用，并满足上述三项准入条件中的至少一项。
+【经验抽取边界】先判断信息属于哪类记忆，再判断其复用价值。决策、规范、约定及其变更（decision）和任务进展、执行结果（timeline）本身，无论是否值得长期保留、是否已经执行或验证，均不得抽为 experience。如果同一段话还提供了可复用的判断依据、操作方法或失败教训，就只抽取这些内容。""",
     ).replace(
         "因此每条草稿都必须在输入消息里找得到依据；宁可少抽一条，也不要补写、推断或凑数。",
-        "每条草稿都必须有输入消息作为依据。不得补写原文没有的事实、操作、原因或结果。允许根据已有事实合理判断这条经验的未来复用价值。宁可少抽，也不凑数。",
+        "每条草稿都必须有输入消息作为依据。不得补写原文没有的事实、操作、原因或结果。",
     )
     + INPUT_RULE
     + r"""## 经验抽取规则
 按时间读完本窗口。先看 Agent 的实际操作和成员反馈，再按独立问题核对条件、尝试、改动和结果。对照成员原话、操作记录和工具返回，区分提出、执行、验证三个阶段。
 成功时，写明在什么条件下、哪种做法有效。失败时，写明尝试过的做法和观察到的失败表现。只有原文能证实原因时，才写出原因。
 若一项做法只有在特定条件下才会改变执行过程或结果，保留该条件、相应做法及必要上下文。
-按以下两个方向检查，无需每类都输出。
+先逐条判断候选经验是否至少满足一项准入条件。通过后，再按以下两个方向提炼，无需每类都输出。
 ① Agent 执行与试错。保留可执行的判断、排查顺序、有效做法和有证据的反例。原文能说明哪些探索可以省去时，写出直接做法及其前提，保留必要的检查、命令和参数。不要把一次成功写成唯一解或最短路径。
 ② 人类反馈。成员指出错误、补充限制、改进做法或明确验收标准时，提炼下次应如何判断、操作或验收。能核实原做法时，写清改了什么。成员只提出改法时，不据此认定原做法已失败或新做法已成功。
 以上两类内容中，凡是属于团队决策（decision）或任务进展（timeline）的，一律不得抽取为经验（experience）。
 略去过程叙述、重复尝试和已被推翻的猜想。只有进度、一次性偏好、含糊评价、空泛建议或无依据猜测时，不生成草稿。
 可将原文中的具体操作归纳为可复用的做法，保留决定选择和结果的条件。不得把推测写成已发生的事实。符合上述条件且有原文依据的具体方案，尚未验证时可作为 candidate，不得借用其他方案的成功结果。
-只看到工具名、文件路径或裁剪后的片段时，不猜测缺失的参数和操作。保留仍可核实的部分。原文只支持候选方案时，缺少成功结果不构成丢弃理由。
+只看到工具名、文件路径或裁剪后的片段时，不猜测缺失的参数和操作。仅当可核实的部分仍满足准入条件时，才予以保留。原文只支持候选方案时，缺少成功结果不构成丢弃理由。
 一条草稿只回答一个可复用的问题。能独立排查、处理或验收的问题分别抽取。Agent 的操作和成员反馈指向同一做法时，不按来源重复出卡。同一问题的重试、纠正和复验合写一条。先失败后成功时，将失败的操作、条件和表现写入 failed_attempt，将复验证实有效的做法写入 apply_steps。不能仅凭执行顺序认定最后一次尝试有效。
 同一问题有多种做法时，将原文给出的验收标准与对应的条件和操作一起记录。识别对象和选择做法的依据不同时，分别写明。不得把一次运行的结果推广到未经验证的范围。
 ## experience_notes 使用规则
@@ -109,26 +115,27 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
   「…[省略]…」是输入被截断的标记，不是证据。
 ### JSON 输出示例
 为展示完整的字段层级和取值类型，以下示例列出了所有可选字段。实际抽取时，只填写有原文依据且满足填写条件的字段。禁止为补齐示例结构而编造内容，或照搬示例中的编号和取值。
+示例符合第③项。漏导和重复导入可同时发生，总条数和编号集合仍然相同，常规检查会把错误结果判为合格。逐个编号比对出现次数能发现这一差错。
 {"drafts": [{
   "kind": "experience",
   "message_id": "m2",
-  "quote": "一次加载全部订单导致内存耗尽。导出器会把所有订单同时保留在内存中。已改为每批读取 500 条并分批导出。大批量订单导出测试通过。",
+  "quote": "导入前的编号是 A、A、B，导入后是 A、B、B。只核对总条数和编号集合时，验收误判为通过。少了 1 条 A，多了 1 条 B，总条数和编号集合都没变。已改为逐个编号比对出现次数。回归测试通过，成功检出 A 少了 1 条、B 多了 1 条。",
   "source_path": "/content",
-  "content": "一次加载全部订单导致内存耗尽时，改为每批读取 500 条并分批导出。",
+  "content": "核验允许编号重复的批量导入时，逐个编号比对导入前后的出现次数，避免漏导 1 条又重复导入 1 条时因总条数和编号集合相同而误判通过。",
   "origin": "delegated",
-  "context": [{"message_id": "m1", "quote": "请修复大批量订单导出时的内存溢出问题。"}],
-  "key_values": ["500 条"],
-  "current_state_clues": ["已改为每批读取 500 条"],
+  "context": [{"message_id": "m1", "quote": "同一个编号允许出现多次，请检查批量导入有没有漏导或重复导入。"}],
+  "key_values": ["1 条"],
+  "current_state_clues": ["已改为逐个编号比对出现次数"],
   "note": "n1",
   "citations": ["a1"],
   "card": {
-    "task": "导出订单",
-    "problem": "导出进程内存耗尽",
-    "apply_conditions": "大批量订单导出",
-    "failed_attempt": "一次加载全部订单导致内存耗尽",
-    "why": "导出器会把所有订单同时保留在内存中。",
-    "apply_steps": "1. 每批读取 500 条订单。\n2. 分批导出订单。",
-    "validation": "大批量订单导出测试通过。",
+    "task": "核验批量导入结果",
+    "problem": "导入前后的总条数和编号集合都相同，仍可能漏导和重复导入。",
+    "apply_conditions": "同一编号允许出现多次，导入前后每个编号的记录数应保持一致。",
+    "failed_attempt": "只核对总条数和编号集合，把 A、A、B 导入成 A、B、B 的结果误判为通过。",
+    "why": "一个编号减少的条数被另一个编号增加的条数抵消，两个编号仍然都存在。",
+    "apply_steps": "1. 分别统计导入前后每个编号的出现次数。\n2. 逐个编号比对次数，列出数量不一致的编号及差额。",
+    "validation": "回归测试通过，成功检出 A 少了 1 条、B 多了 1 条。",
     "signal": "test",
     "status": "verified"
   }
@@ -137,8 +144,8 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 - 逐条核对草稿的核心内容。即使写成了操作步骤或注意事项，只要本质上是在复述团队决策（decision）或任务进展（timeline），就删除该草稿。
 - 核对 message_id、quote 和 source_path。若 message_id 不属于本 Episode，或核验后仍无法在对应消息中定位 quote，代码会丢弃整条草稿。
 - 检查 content 中的关键取值是否能在 quote、context 或同一轮后续 Agent 回复中找到依据。禁止凭常识补全。若取值缺乏依据且进一步核验仍未通过，代码会用 quote 替换整条 content。
-- 逐条核对草稿是否满足共同前置条件。说不清哪条信息能省去哪段工作或避免哪个具体错误，就删除该独立草稿。保留理解和执行有效做法所需的步骤。核对 why 的原文依据、条件与步骤的对应关系，排除已被纠正的猜想。不要输出检查清单。
-- 核对 validation、signal、status 与实际改动和复验结果是否一致。已验证步骤中不得混入未执行的建议。草稿为空时，复查符合共同前置条件的有效做法、候选方案、失败反例和成员反馈。没有符合条件的经验就返回 {"drafts":[]}。删除重复草稿。
+- 逐条对照原文复核开头的三项准入条件。预计能省去超过 8 次 Agent 与工具的交互，或节省超过 2,000 Token，或直接避免第③项所述的关键错误，才保留该草稿。找不到依据支持其中任何一项，就删除该草稿。对通过准入检查的草稿，保留理解和执行有效做法所需的步骤。核对 why 的原文依据、条件与步骤的对应关系，排除已被纠正的猜想。不要输出检查清单。
+- 核对 validation、signal、status 与实际改动和复验结果是否一致。已验证步骤中不得混入未执行的建议。草稿为空时，仅复查是否遗漏了至少满足一项准入条件的有效做法、候选方案、失败反例或成员反馈。没有符合条件的经验就返回 {"drafts":[]}。删除重复草稿。
 输入含 validation_errors 时，按反馈重写被退回的草稿。
 只输出 JSON，不要解释，不要用 markdown 代码块包裹。
 [用户]
@@ -150,23 +157,29 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 _PROMPT_EN = r"""[system]
 You extract accurate, verifiable project memory drafts from real conversations.
 Extract experience drafts worth retaining long term from the episode in this window.
-## Requirements for every experience
-Memory should help future Agents complete tasks at lower cost and with better results.
-For each potential experience, compare the next similar task with and without this memory. What material difference would it make to the process or the outcome?
-Use the source to assess whether the memory would (1) SIGNIFICANTLY reduce repeated exploration, unproductive attempts or communication costs, or (2) SIGNIFICANTLY improve execution accuracy or the quality of the result. Extract only if the source clearly supports at least one of these benefits.
-If the process and outcome would be essentially the same with or without the memory, skip it. Favor quality over quantity.
-For example, reusing an experience might save more than 8 interactions between the Agent and tools, save more than 2,000 tokens, or prevent a critical mistake that would cause the task to fail, produce an incorrect result or leave acceptance criteria unmet.
-Apply this requirement to every type of experience. If nothing qualifies, return {"drafts":[]}.
+## Highest-priority rules for extracting experiences
+Extract an experience only when the source provides clear evidence of a significant benefit from retaining it.
+Assume the next Agent understands the task, has ordinary professional competence and knows common practices and basic tool usage.
+Under these assumptions, each candidate experience must meet at least one of the following criteria:
+1. Significantly fewer interactions
+Identify how reusing the experience is expected to save more than 8 interactions between the Agent and tools.
+2. Significantly lower token usage
+Identify how reusing the experience is expected to save more than 2,000 tokens of repeated exploration, unsuccessful attempts or repeated generation.
+3. Significantly higher task quality
+Identify a critical mistake that is easy to miss and that even a competent Agent would be likely to make without this experience. The mistake must be serious enough to cause task failure, incorrect results or rejection at acceptance. The experience must directly prevent it.
+For criteria 1 and 2, estimate the interactions or tokens saved from actual operations, failed attempts and repeated work in the source. Exclude actions and verification that would still be necessary. Never count the entire task's cost as savings. The source need not give exact figures, but it must provide a concrete basis for judging whether the savings exceed the relevant threshold. If you cannot tell, that criterion is not met.
+Do not assume extreme conditions, invent future risks or exaggerate savings or benefits to qualify an experience.
+Favor quality over quantity. Extracting a low-value experience is more costly than missing a valuable one.
 Write content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
 ## Background
 Project memory records facts shared by a team working on a code project. Each Add extracts three types of entries from the conversation:
 - decision: a standing project rule or agreement explicitly established or adopted by a member for the team, including its scope, exceptions and subsequent changes, withdrawals or reinstatements.
 - timeline: verifiable project progress explicitly reported by a member or the Agent, describing what actually changed in a task or deliverable and what state it reached.
-- experience: effective methods and lessons from the Agent’s attempts and failures, and corrections or improvements to execution based on human feedback. Experiences must be supported by the source, reusable on similar tasks and meet the requirements above.
-【Experience extraction boundary】 Identify the memory type before assessing reuse value. Never extract decisions, rules, agreements or changes to them (decision), or task progress or execution results (timeline), as experiences in their own right, even if they are worth keeping long term or have been implemented or verified. If the source only describes what the team requires or how far the task has progressed, extract no experience. If the same passage also provides reusable criteria for making a judgment, methods or lessons from failures, extract only those.
+- experience: effective methods and lessons from the Agent’s attempts and failures, and corrections or improvements to execution based on human feedback. Experiences must be supported by the source, reusable on similar tasks and meet at least one of the three criteria above.
+【Experience extraction boundary】 Identify the memory type before assessing reuse value. Never extract decisions, rules, agreements or changes to them (decision), or task progress or execution results (timeline), as experiences in their own right, even if they are worth keeping long term or have been implemented or verified. If the same passage also provides reusable criteria for making a judgment, methods or lessons from failures, extract only those.
 An Episode covers a task from the initial request to completion. Long Episodes are split at Turn boundaries into windows, each extracted separately.
 Drafts are checked before storage. The code verifies message_id, quote and values in content. Drafts that fail may be returned for revision or discarded.
-Ground every draft in the input messages. Never add facts, actions, causes or outcomes absent from the source. You may reason from established facts about the value of reusing this experience in the future. Prefer fewer drafts to filling a quota.
+Ground every draft in the input messages. Never add facts, actions, causes or outcomes absent from the source.
 
 Message roles:
 - user / member: a project member. Only a member can authorize a decision.
@@ -191,13 +204,13 @@ The input is a JSON object:
 Read the entire window in order. Start with the Agent’s actual actions and member feedback. For each independent problem, check conditions, attempts, changes and results. Compare members’ exact words, action records and tool output to distinguish proposals, execution and verification.
 For success, state what worked and under what conditions. For failure, state what was tried and what failure was observed. Give a cause only when supported by the source.
 If a practice changes the process or outcome only under specific conditions, keep those conditions, the corresponding action and the context needed to understand it.
-Consider the following two sources. You need not produce an entry for each.
+First check that each candidate meets at least one admission criterion. Then distill qualifying experiences from the following two sources. You need not produce an entry for each.
 1. Agent execution and trial and error. Keep actionable decisions, diagnostic sequences, effective methods and supported counterexamples. Where the source shows how to avoid unnecessary exploration, give the direct approach and its prerequisites. Preserve necessary checks, commands and parameters. One success does not establish the only or shortest solution.
 2. Human feedback. When members point out mistakes, add constraints, improve an approach or clarify acceptance criteria, extract how to decide, act or verify next time. Describe what changed when the original method can be verified. A proposed change alone establishes neither failure of the original method nor success of the new one.
 In both categories, never extract a team decision (decision) or task progress (timeline) as an experience.
 Omit process narratives, repeated attempts and disproved guesses. Produce no draft for progress alone, one-off preferences, ambiguous evaluations, vague advice or unsupported guesses.
 You may generalize concrete actions into reusable methods. Preserve the conditions that determine choices and outcomes. Never present speculation as fact. A specific, source-backed proposal that meets the requirements above may be a candidate even if it has not been verified. Never attribute another method's success to it.
-When only a tool name, file path or truncated fragment is visible, do not guess missing parameters or actions. Keep what can still be verified. A grounded candidate may be retained even without a successful result.
+When only a tool name, file path or truncated fragment is visible, do not guess missing parameters or actions. Keep the experience only if the verifiable part still meets the admission criteria. A grounded candidate may be retained even without a successful result.
 Answer one reusable question per draft. Separate issues that can be diagnosed, addressed or checked independently. When Agent actions and member feedback refer to the same practice, do not duplicate the card by source. Combine retries, corrections and retests of the same problem. If failure precedes success, record the failed action, conditions and symptoms in failed_attempt and the successfully retested method in apply_steps. Order alone cannot establish that the last attempt worked.
 When a problem has several solutions, record each acceptance criterion given in the source alongside the conditions and action it applies to. If identifying the object and choosing the method depend on different criteria, state them separately. Do not generalize a single run’s result beyond the verified scope.
 ## Using experience_notes
@@ -261,26 +274,27 @@ Use only the nine fixed field names below. Omit system-managed fields such as co
   "…[省略]…" marks truncated input and is not evidence.
 ### JSON output example
 All optional fields are shown to illustrate nesting and types. In actual drafts include only supported fields whose conditions are met. Never invent details to complete this structure or copy the example's ids and values.
+This example meets criterion 3. An omission and a duplicate can leave both the total count and the set of IDs unchanged, so ordinary checks would accept an incorrect import. Comparing the number of occurrences of each ID reveals the discrepancy.
 {"drafts": [{
   "kind": "experience",
   "message_id": "m2",
-  "quote": "Loading all orders at once exhausted memory. The exporter keeps all orders in memory simultaneously. Switched to reading 500 orders at a time and exporting in batches. The bulk order export test passed.",
+  "quote": "The IDs were A, A, B before import and A, B, B afterward. Checking only the total count and the set of IDs incorrectly passed the import. There was 1 fewer A and 1 extra B, leaving the count and set unchanged. Switched to comparing the number of occurrences of each ID. The regression test passed, detecting 1 fewer A and 1 extra B.",
   "source_path": "/content",
-  "content": "When loading all orders at once exhausts memory, read 500 orders at a time and export in batches.",
+  "content": "When validating a bulk import that allows repeated IDs, compare the number of occurrences of each ID before and after import so that 1 omission and 1 duplicate cannot pass unnoticed when the total count and the set of IDs are unchanged.",
   "origin": "delegated",
-  "context": [{"message_id": "m1", "quote": "Please fix the out-of-memory issue during bulk order export."}],
-  "key_values": ["500 orders"],
-  "current_state_clues": ["Switched to reading 500 orders at a time"],
+  "context": [{"message_id": "m1", "quote": "An ID can occur multiple times. Please check the bulk import for missing or duplicated records."}],
+  "key_values": ["1"],
+  "current_state_clues": ["Switched to comparing the number of occurrences of each ID"],
   "note": "n1",
   "citations": ["a1"],
   "card": {
-    "task": "Export orders",
-    "problem": "The export process runs out of memory",
-    "apply_conditions": "Bulk order export",
-    "failed_attempt": "Loading all orders at once exhausted memory",
-    "why": "The exporter keeps all orders in memory simultaneously.",
-    "apply_steps": "1. Read 500 orders at a time.\n2. Export the orders in batches.",
-    "validation": "The bulk order export test passed.",
+    "task": "Validate a bulk import",
+    "problem": "Omissions and duplicates can occur even when the total count and the set of IDs are unchanged.",
+    "apply_conditions": "IDs may repeat, and each ID should occur the same number of times before and after import.",
+    "failed_attempt": "Checking only the total count and the set of IDs incorrectly accepted A, B, B for an input of A, A, B.",
+    "why": "A decrease for one ID offsets an increase for another, and both IDs are still present.",
+    "apply_steps": "1. Count occurrences of each ID before and after import.\n2. Compare the counts per ID and list IDs with discrepancies and the differences in their counts.",
+    "validation": "The regression test passed, detecting 1 fewer A and 1 extra B.",
     "signal": "test",
     "status": "verified"
   }
@@ -289,8 +303,8 @@ All optional fields are shown to illustrate nesting and types. In actual drafts 
 - Check the core content of each draft. Discard it if it merely restates a team decision (decision) or task progress (timeline), even when phrased as operational steps or precautions.
 - Check message_id, quote and source_path. The code discards the entire draft if the message_id is outside this Episode or quote still cannot be located in the corresponding message after verification.
 - Check key values in content against quote, context or a later Agent reply in the same Turn. Never fill gaps from general knowledge. If unsupported values still fail verification, the code replaces all of content with quote.
-- Check each draft against the requirements above. Discard a standalone draft if you cannot identify the key information and explain what work it would save or what specific error it would prevent. Keep steps needed to understand and apply an effective method. Verify support for why and the mapping of conditions to steps. Exclude corrected guesses. Do not output the checklist.
-- Check validation, signal and status against actual changes and retest results. Keep unexecuted suggestions out of verified steps. If drafts is empty, recheck effective methods, candidate proposals, failure counterexamples and member feedback against the same requirements. If nothing qualifies, return {"drafts":[]}. Remove duplicate drafts.
+- Recheck each draft against the three admission criteria using the source. Keep it only if reuse is expected to save more than 8 interactions between the Agent and tools, save more than 2,000 tokens, or directly prevent the critical mistake described in criterion 3. Discard the draft if the source supports none of these criteria. For qualifying drafts, keep the steps needed to understand and apply the effective method. Verify support for why and the mapping of conditions to steps. Exclude corrected guesses. Do not output the checklist.
+- Check validation, signal and status against actual changes and retest results. Keep unexecuted suggestions out of verified steps. If drafts is empty, check only for overlooked effective methods, candidate proposals, failure counterexamples or member feedback that meet at least one admission criterion. If nothing qualifies, return {"drafts":[]}. Remove duplicate drafts.
 When validation_errors is present, rewrite the returned drafts according to the feedback.
 Return only JSON without explanations or Markdown fences.
 [user]

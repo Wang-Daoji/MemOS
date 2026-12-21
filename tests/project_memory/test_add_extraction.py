@@ -263,20 +263,11 @@ def test_a_reworded_quote_is_judged_and_stored_as_the_source_slice():
 
 
 def test_validation_witnessed_goes_to_the_model_when_the_words_differ():
-    ask = row("ask", "user", "导出偶尔超时，先查连接池再改", role_id="alice")
-    reply = row("fix", "assistant", "连接池上限调到 16 后不再超时")
-    tool = row("run", "tool", "pytest tests/export ... 12 passed in 0.8s")
-    output = {
-        "episode_summary": "导出超时排查",
-        "drafts": [{
-            "kind": "experience", "content": "导出超时先查连接池上限", "message_id": "fix",
-            "quote": "连接池上限调到 16 后不再超时", "origin": "delegated",
-            "card": {"apply_steps": "先查连接池上限", "validation": "导出用例全部通过", "signal": "test"},
-        }],
-    }  # fmt: skip
+    output = _experience_output()
+    output["drafts"][0]["card"]["validation"] = "导出用例全部通过"
     judge = SoftJudge(output, {"episode.experience.validation": {"witnessed": Answer("w", "yes")}})
 
-    (draft,) = extract_episode(judge, {"id": "e"}, [ask, reply, tool])["drafts"]
+    (draft,) = extract_episode(judge, {"id": "e"}, _experience_rows())["drafts"]
 
     assert draft["card"]["validation_witnessed"] is True
 
@@ -377,7 +368,7 @@ def test_extraction_prompt_keeps_stated_reasons_and_guides_timeline_and_experien
     prompt = decision_instructions
     assert ("stated rationale in content") in prompt
     assert "withdrawn" in prompt
-    assert "保留可执行的判断、排查顺序、有效做法和有证据的反例" in prompt
+    assert "保留可执行的判断、排查顺序、有效做法和有助于避免重复试错的失败教训" in prompt
 
 
 def _restated_decision(context):
@@ -628,29 +619,14 @@ def test_extraction_prompt_splits_only_independent_matters_and_keeps_reports(dec
     ids=["in-tool-output", "invented"],
 )
 def test_experience_validation_is_witnessed_by_the_whole_episode(validation, witnessed):
-    ask = row("ask", "user", "导出偶尔超时，先查连接池再改", role_id="alice")
-    reply = row("fix", "assistant", "连接池上限调到 16 后不再超时")
-    tool = row("run", "tool", "pytest tests/export ... 12 passed in 0.8s")
-    output = {
-        "episode_summary": "导出超时排查",
-        "drafts": [
-            {
-                "kind": "experience",
-                "content": "导出超时先查连接池上限",
-                "message_id": "fix",
-                "quote": "连接池上限调到 16 后不再超时",
-                "origin": "delegated",
-                "card": {
-                    "apply_steps": "先查连接池上限",
-                    "validation": validation,
-                    "signal": "test",
-                },
-            }
-        ],
-    }
-    result = extract_episode(Writer(output), {"id": "episode"}, [ask, reply, tool])
-    (draft,) = result["drafts"]
-    assert draft["card"]["validation_witnessed"] is witnessed
+    output = _experience_output()
+    output["drafts"][0]["card"]["validation"] = validation
+    result = extract_episode(Writer(output), {"id": "episode"}, _experience_rows())
+    if witnessed:
+        assert result["drafts"][0]["card"]["validation_witnessed"] is True
+    else:
+        assert not result["drafts"]
+        assert result["draft_notes"][0]["reason"] == "validation_unwitnessed"
 
 
 def test_example_value_from_the_same_turn_reply_keeps_the_decision():
@@ -960,7 +936,7 @@ def test_the_extraction_prompts_explain_every_card_field_and_render_their_limits
         "status",
     ):
         assert f"- {name}（" in prompt, name
-    for value in ("test / build / review / user / none", "verified", "failed_attempt", "candidate"):
+    for value in ("test、build、review", "才用 user", "固定为 verified", "failed_attempt"):
         assert value in prompt
     assert f"content 最多 {LIMITS.experience} 字" in prompt
     assert f"Content limit for timeline is {LIMITS.timeline} units" in prompt
@@ -1003,6 +979,9 @@ def _three_drafts():
                     "task": "提交前检查",
                     "problem": "没跑测试就提交",
                     "apply_steps": "1. 先跑测试",
+                    "validation": "导出测试通过",
+                    "signal": "test",
+                    "status": "verified",
                 },
             },
             {
@@ -1026,7 +1005,10 @@ def test_the_window_kinds_and_summary_run_concurrently():
     result = extract_episode(
         writer,
         {"id": "episode"},
-        [row("m1", "user", "导出用 CSV"), row("m2", "assistant", "先跑测试再提交，已完成导出")],
+        [
+            row("m1", "user", "导出用 CSV"),
+            row("m2", "assistant", "先跑测试再提交，导出测试通过，已完成导出"),
+        ],
     )
 
     assert {kind for kind, _ in writer.calls} == {
@@ -1050,7 +1032,10 @@ def test_window_drafts_keep_kind_order_when_calls_finish_out_of_order():
     result = extract_episode(
         writer,
         {"id": "episode"},
-        [row("m1", "user", "导出用 CSV"), row("m2", "assistant", "先跑测试再提交，已完成导出")],
+        [
+            row("m1", "user", "导出用 CSV"),
+            row("m2", "assistant", "先跑测试再提交，导出测试通过，已完成导出"),
+        ],
     )
 
     assert [draft["kind"] for draft in result["drafts"]] == [
@@ -1074,7 +1059,10 @@ def test_a_failed_kind_keeps_the_other_kinds_checkpointed():
         extract_episode(
             writer,
             {"id": "episode"},
-            [row("m1", "user", "导出用 CSV"), row("m2", "assistant", "先跑测试再提交，已完成导出")],
+            [
+                row("m1", "user", "导出用 CSV"),
+                row("m2", "assistant", "先跑测试再提交，导出测试通过，已完成导出"),
+            ],
             on_window=states.append,
         )
 
@@ -1109,7 +1097,10 @@ def test_a_resumed_window_reasks_only_the_unfinished_kinds():
     result = extract_episode(
         writer,
         {"id": "episode"},
-        [row("m1", "user", "导出用 CSV"), row("m2", "assistant", "先跑测试再提交，已完成导出")],
+        [
+            row("m1", "user", "导出用 CSV"),
+            row("m2", "assistant", "先跑测试再提交，导出测试通过，已完成导出"),
+        ],
         checkpoint=checkpoint,
     )
 
@@ -1412,8 +1403,11 @@ def _experience_output():
                 "quote": "连接池上限调到 16 后不再超时",
                 "origin": "delegated",
                 "card": {
+                    "task": "排查导出超时",
+                    "problem": "连接池上限不足",
                     "apply_steps": "先查连接池上限",
-                    "validation": "导出用例全部通过",
+                    "status": "verified",
+                    "validation": "12 passed in 0.8s",
                     "signal": "test",
                 },
             }
@@ -1429,6 +1423,63 @@ def _experience_rows():
     ]
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("task", None),
+        ("problem", "  "),
+        ("apply_steps", ["step"]),
+        ("validation", "  "),
+        ("signal", "none"),
+        ("signal", "tool"),
+        ("signal", ["test"]),
+        ("signal", None),
+        ("status", "candidate"),
+        ("status", "failed_attempt"),
+        ("status", None),
+        ("validation", "unsupported result"),
+    ],
+)
+def test_invalid_experience_is_filtered_before_reuse_check(field, value):
+    output = _experience_output()
+    card = output["drafts"][0]["card"]
+    if value is None:
+        del card[field]
+    else:
+        card[field] = value
+    hub = GateJudge(output, lambda *_: {})
+    result = extract_episode(hub, {"id": "e"}, _experience_rows(), entry_types={"experience"})
+    assert not result["drafts"]
+    assert result["dropped_drafts"] == 1
+    assert result["draft_notes"][0]["kind"] == "experience"
+    reason = "validation_unwitnessed" if value == "unsupported result" else f"invalid_{field}"
+    assert result["draft_notes"][0]["reason"] == reason
+    assert not any(scope == "episode.gate.experience" for scope, *_ in hub.asked)
+
+
+def test_verified_experience_filter_keeps_other_drafts_in_the_batch():
+    output = _experience_output()
+    output["drafts"].append(
+        {
+            "kind": "decision",
+            "message_id": "ask",
+            "quote": "先查连接池再改",
+            "content": "先查连接池再改",
+        }
+    )
+    invalid = _experience_output()["drafts"][0]
+    invalid["content"] = "另一项建议"
+    invalid["card"]["status"] = "candidate"
+    output["drafts"].append(invalid)
+    hub = GateJudge(output, lambda *_: {})
+    result = extract_episode(hub, {"id": "e"}, _experience_rows())
+    assert sorted(d["kind"] for d in result["drafts"]) == ["decision", "experience"]
+    assert result["dropped_drafts"] == 1
+    (batch,) = [state for scope, state, _ in hub.asked if scope == "episode.gate.experience"]
+    assert len(batch["drafts"]) == 1
+    assert batch["drafts"][0]["card"]["status"] == "verified"
+
+
 def test_an_experience_without_reusable_support_is_dropped():
     def decide(scope, state, questions):
         if scope != "episode.gate.experience":
@@ -1441,20 +1492,21 @@ def test_an_experience_without_reusable_support_is_dropped():
 
     assert result["drafts"] == []
     assert [note["reason"] for note in result["draft_notes"]] == ["gate_rejected"]
-    assert [list(questions) for scope, _, questions in result and []] or True
 
 
-def test_an_unsure_experience_gate_keeps_the_card():
+@pytest.mark.parametrize("answer", ["yes", "unsure", None])
+def test_experience_gate_keeps_the_verified_card_unless_rejected(answer):
     def decide(scope, state, questions):
-        if scope != "episode.gate.experience":
+        if scope != "episode.gate.experience" or answer is None:
             return {}
-        return {key: Answer(key, "unsure") for key in questions}
+        return {key: Answer(key, answer) for key in questions}
 
     result = extract_episode(
         GateJudge(_experience_output(), decide), {"id": "e"}, _experience_rows()
     )
 
     assert [draft["content"] for draft in result["drafts"]] == ["导出超时先查连接池上限"]
+    assert result["drafts"][0]["card"]["status"] == "verified"
     assert all(note["reason"] != "gate_rejected" for note in result["draft_notes"])
 
 
@@ -1599,7 +1651,9 @@ def test_gate_includes_original_source_when_why_is_absent():
     assert item["context"] == ["先查连接池"]
     assert item["quote"] == output["drafts"][0]["quote"]
     assert len(gate[1]) == 1
-    assert "尚未验证" in next(iter(gate[1].values()))["question"]
+    question = next(iter(gate[1].values()))["question"]
+    assert "明显不符" in question and "无需重新证明执行成功" in question
+    assert "无法判断时答 unsure" in question
 
 
 @pytest.mark.parametrize("role", ["tool", "assistant", "user"])
@@ -1610,8 +1664,12 @@ def test_user_confirmation_requires_member_source(role):
     )
     messages = [*_experience_rows(), row("confirmation", role, "我确认修复有效")]
     hub = GateJudge(output, lambda *_: {})
-    (draft,) = extract_episode(hub, {"id": "e"}, messages, entry_types={"experience"})["drafts"]
-    assert draft["card"]["validation_witnessed"] is (role == "user")
+    result = extract_episode(hub, {"id": "e"}, messages, entry_types={"experience"})
+    if role == "user":
+        assert result["drafts"][0]["card"]["validation_witnessed"] is True
+    else:
+        assert not result["drafts"]
+        assert result["draft_notes"][0]["reason"] == "validation_unwitnessed"
     assert not any(s == "episode.experience.validation" for s, *_ in hub.asked)
 
 
@@ -1833,9 +1891,13 @@ def test_experience_budget_checkpoint_uses_actual_clipped_sources(length, budget
         entry_types={"experience"},
         on_window=states.append,
     )
-    (draft,) = result["drafts"]
-    assert draft["quote"] == text
-    assert draft["card"]["validation_witnessed"] is (length > 512)
+    if length > 512:
+        (draft,) = result["drafts"]
+        assert draft["quote"] == text
+        assert draft["card"]["validation_witnessed"] is True
+    else:
+        assert not result["drafts"]
+        assert result["draft_notes"][0]["reason"] == "validation_unwitnessed"
     assert "fix" in states[-1]["input_truncations"]
     paths = states[-1]["experience_truncations"].get("fix", [])
     # At 330 the upstream clipper drops the attachment. At 390 it keeps an excerpt.
@@ -1851,4 +1913,5 @@ def test_experience_budget_checkpoint_uses_actual_clipped_sources(length, budget
         checkpoint=states[-1],
     )
     assert not resume.calls
-    assert restored["drafts"][0]["card"]["validation_witnessed"] is (length > 512)
+    assert restored["drafts"] == result["drafts"]
+    assert restored["dropped_drafts"] == result["dropped_drafts"]

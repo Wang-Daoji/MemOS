@@ -152,7 +152,14 @@ def test_postgres_entry_membership_after_worker_restart(
                             "message_id": mid,
                             "quote": lesson,
                             "content": lesson,
-                            "card": {"task": "pool", "problem": "timeout", "apply_steps": lesson},
+                            "card": {
+                                "task": "pool",
+                                "problem": "timeout",
+                                "apply_steps": lesson,
+                                "validation": lesson,
+                                "signal": "user",
+                                "status": "verified",
+                            },
                         },
                     ]
                 },

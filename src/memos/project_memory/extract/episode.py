@@ -368,13 +368,37 @@ def _gate_timelines(
     return kept
 
 
+def _experience_rejection(card: dict) -> str | None:
+    for field in ("task", "problem", "apply_steps", "validation"):
+        value = card.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return f"invalid_{field}"
+    if card.get("status") != "verified":
+        return "invalid_status"
+    if card.get("signal") not in ("test", "build", "review", "user"):
+        return "invalid_signal"
+    if card.get("validation_witnessed") is not True:
+        return "validation_unwitnessed"
+    return None
+
+
+def _record_experience_drop(draft: dict, reason: str, notes: list[dict]) -> None:
+    ev.record("S2", "filter", draft_id=draft["draft_id"], reason=reason)
+    notes.append(
+        {
+            "kind": draft["kind"],
+            "reason": reason,
+            "message_id": draft["source_refs"][0]["message_id"],
+            "quote": draft.get("quote"),
+            "content": draft.get("content"),
+        }
+    )
+
+
 def _gate_experiences(
     hub: ModelHub, drafts: list[dict], notes: list[dict], sources: list[dict]
 ) -> tuple[list[dict], int]:
-    """Drop experience cards with no reusable practice or no support in this Episode.
-
-    Asked once for the whole Episode, after the validation check, so the card carries what the
-    execution results showed. An explicit no drops the card; `unsure` keeps it as a candidate."""
+    """Check reusable methods in one batch. Only an explicit no rejects a verified card."""
     judge = getattr(hub, "judge", None)
     experiences = [draft for draft in drafts if draft["kind"] == "experience"]
     if judge is None or not experiences:
@@ -387,16 +411,7 @@ def _gate_experiences(
     kept = []
     for draft in drafts:
         if draft["kind"] == "experience" and not gates.keeps_experience(answers, draft):
-            ev.record("S2", "filter", draft_id=draft["draft_id"], reason="gate_rejected")
-            notes.append(
-                {
-                    "kind": draft["kind"],
-                    "reason": "gate_rejected",
-                    "message_id": draft["source_refs"][0]["message_id"],
-                    "quote": draft.get("quote"),
-                    "content": draft.get("content"),
-                }
-            )
+            _record_experience_drop(draft, "gate_rejected", notes)
             continue
         if draft["kind"] == "experience" and draft["card"].get("why"):
             answer = answers.get(f"why:{draft['draft_id']}")
@@ -773,7 +788,14 @@ def extract_episode(
             dropped + len(drafts),
         )
     _witness_validations(drafts, messages, getattr(hub, "judge", None), truncated=experience_cuts)
-    drafts, gated = _gate_experiences(hub, drafts, notes, sources)
+    eligible = []
+    for draft in drafts:
+        if draft["kind"] == "experience" and (reason := _experience_rejection(draft["card"])):
+            _record_experience_drop(draft, reason, notes)
+            dropped += 1
+            continue
+        eligible.append(draft)
+    drafts, gated = _gate_experiences(hub, eligible, notes, sources)
     dropped += gated
     distinct = _distinct_progress(drafts, notes)
     dropped += len(drafts) - len(distinct)

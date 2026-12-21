@@ -44,7 +44,20 @@ or original order, the proposer's role, the original message ID and a short, con
 verbatim quote identifying that proposal. Quote proposals separately even within one message.
 Preserve earlier IDs and quotes unchanged. If the original wording is unavailable, describe
 only the open issue without inventing IDs or quotes. Do not list resolved issues as pending.
-Omit carry when empty. Never repeat the summary or treat carry as a conclusion.
+For each unresolved problem, summarize failed approaches and their conditions. If an action has
+been taken but its outcome is pending, record what was done, under which conditions and what
+remains to be verified.
+For each member correction and each action awaiting verification, keep the original message ID
+and a short, contiguous verbatim quote from that message’s content. Keep the correction and the
+action separate, linked to the same problem. Preserve each ID and quote together across windows
+until the outcome is known. Failure summaries and step counts do not require message IDs.
+Keep a cumulative count of avoidable trial-and-error steps for each problem. Start from the
+previous count for that problem and add only confirmed new steps. Count a tool call and its
+result together as one step, even across windows. Exclude repeated mentions, routine execution
+and necessary verification.
+If all previous items are resolved and nothing new is pending, return "carry": "" to clear them.
+Omit carry when there are no previous or new items. Never repeat the summary or treat carry as a
+conclusion.
 
 Return only one JSON object without explanations or code fences.
 {"episode_summary": "<entire Episode>", "carry": "<optional context for later windows>"}

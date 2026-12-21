@@ -98,10 +98,10 @@ def test_experience_template_contract():
         start = system.index('{"drafts": [{')
         example, _ = json.JSONDecoder().raw_decode(system[start:])
         draft = example["drafts"][0]
-        assert draft["card"]["validation"] in draft["quote"]
+        assert draft["card"]["validation"] and draft["card"]["validation"] != draft["quote"]
         assert draft["card"]["signal"] == "test" and draft["card"]["status"] == "verified"
         assert ("出现次数" if lang == "zh" else "occurrences") in draft["card"]["apply_steps"]
-        assert ("第③项" if lang == "zh" else "criterion 3") in system
+        assert ("第③项" if lang == "zh" else "criterion 3") not in system
         assert "…[省略]…" in system
         assert ("in English" if lang == "en" else "用中文") in system
 
@@ -181,7 +181,7 @@ def test_adoption_uses_the_original_proposal_across_windows(quote):
         row("m2", "tool", "x" * 280, turn_id="a"),
         row("m3", "assistant", "第一种，检查路由表。第二种，查看配置文件。", turn_id="a"),
         row("m4", "user", "按第一个办。", turn_id="b"),
-        row("m5", "assistant", "收到。" + "y" * 240, turn_id="b"),
+        row("m5", "assistant", "路由表检查通过。" + "y" * 240, turn_id="b"),
     ]
     carry = "第一种 assistant id=m3 检查路由表。第二种 assistant id=m3 查看配置文件。"
     draft = {
@@ -191,7 +191,14 @@ def test_adoption_uses_the_original_proposal_across_windows(quote):
         "quote": "按第一个办。",
         "context": [{"message_id": "m3", "quote": quote}],
         "content": "检查路由表。",
-        "card": {"task": "定位接口", "problem": "查找入口", "apply_steps": "1. 检查路由表。"},
+        "card": {
+            "task": "定位接口",
+            "problem": "查找入口",
+            "apply_steps": "1. 检查路由表。",
+            "validation": "路由表检查通过。",
+            "status": "verified",
+            "signal": "review",
+        },
     }
     hub = Writer(
         {"episode_summary": "定位接口。", "carry": carry, "drafts": []},
@@ -235,40 +242,93 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
 
 
 @pytest.mark.parametrize(
-    ("lang", "required", "cost", "quality", "estimate", "fragment", "checks", "discard"),
+    ("lang", "rules", "checks", "discard"),
     [
         (
             "zh",
-            "必须至少满足以下一项",
-            ("超过 8 次", "超过 2,000 Token"),
-            "不易察觉的关键错误",
-            "无法判断时，该项不算满足",
-            "仅当可核实的部分仍满足准入条件时",
+            (
+                "以下两项满足任意一项即可",
+                "实际试错超过 8 步",
+                "跨窗口的同一次调用和返回合计 1 步",
+                "仅当可核实的部分仍满足准入条件时",
+                "apply_steps、validation、signal、status 必填",
+                "超过 2,000 Token",
+                "不受试错步数和 Token 数量限制",
+                "单纯采纳不享受人类反馈豁免",
+                "固定为 verified",
+                "可引用同一段结果原话",
+            ),
             "## 输出前核验",
-            "找不到依据支持其中任何一项，就删除该草稿",
+            "无法证明最终做法成功",
         ),
         (
             "en",
-            "must meet at least one",
-            ("more than 8 interactions", "more than 2,000 tokens"),
-            "a critical mistake that is easy to miss",
-            "If you cannot tell, that criterion is not met",
-            "only if the verifiable part still meets",
+            (
+                "Either of the following qualifies",
+                "more than 8 actual trial-and-error steps",
+                "A call and its result count once even across windows",
+                "only if the verifiable part still meets",
+                "apply_steps, validation, signal and status are required",
+                "more than 2,000 tokens",
+                "Neither numerical threshold applies",
+                "Acceptance alone does not qualify",
+                "always verified",
+                "may quote the same result",
+            ),
             "## Checks before output",
-            "Discard the draft if the source supports none of these criteria",
+            "cannot establish that the final method succeeded",
         ),
     ],
     ids=["zh", "en"],
 )
-def test_experience_requires_and_rechecks_significant_benefit(
-    lang, required, cost, quality, estimate, fragment, checks, discard
-):
+def test_experience_requires_and_rechecks_significant_benefit(lang, rules, checks, discard):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     instructions, _, review = system.partition(checks)
-    for rule in (required, *cost, quality, estimate, fragment):
+    for rule in (*rules, "window.carry"):
         assert rule in instructions
-    for rule in (*cost, discard, '{"drafts":[]}'):
-        assert rule in review
+    assert discard in review and '{"drafts":[]}' in review
+
+
+def test_feedback_and_execution_can_support_a_later_verification():
+    correction, action, result = (
+        "要按编号逐一核对。",
+        "已改为按编号核对。",
+        "按编号核对的回归测试通过。",
+    )
+    messages = [
+        row("u", "user", correction, turn_id="a"),
+        row("a", "assistant", action + "x" * 280, turn_id="a"),
+        row("u2", "user", "继续验证。", turn_id="b"),
+        row("v", "tool", result + "y" * 240, turn_id="b"),
+    ]
+    carry = f"u {correction} a {action}"
+    draft = {
+        "kind": "experience",
+        "message_id": "v",
+        "quote": result,
+        "content": "按编号逐一核对",
+        "context": [{"message_id": "u", "quote": correction}, {"message_id": "a", "quote": action}],
+        "card": {
+            "task": "核对导入",
+            "problem": "总数相同仍可漏导",
+            "apply_steps": "1. 按编号逐一核对。",
+            "status": "verified",
+            "signal": "test",
+            "validation": result,
+        },
+    }
+    hub = Writer(
+        {"episode_summary": "核对导入", "drafts": [], "carry": carry},
+        {"episode_summary": "核对通过", "drafts": [draft], "carry": ""},
+    )
+    out = extract_episode(hub, {"id": "ep"}, messages, input_budget=300, entry_types={"experience"})
+    assert out["windows_done"] == 2 and out["carry"] == ""
+    assert hub.inputs(experience.SCOPE)[1]["window"]["carry"] == carry
+    (saved,) = out["drafts"]
+    assert [ref["message_id"] for ref in saved["context_refs"]] == ["u", "a"]
+    assert saved["quote"] == saved["card"]["validation"] == result
+    assert '"carry": ""' in summary.prompt({})
+    assert "cumulative count" in summary.prompt({})
 
 
 @pytest.mark.parametrize(
@@ -282,7 +342,7 @@ def test_experience_requires_and_rechecks_significant_benefit(
             "② 人类反馈",
             "团队决策（decision）或任务进展（timeline）的，一律不得抽取为经验",
             "## 输出前核验",
-            "复述团队决策（decision）或任务进展（timeline），就删除该草稿",
+            "复述任务要求、团队决策（decision）或任务进展（timeline），就删除该草稿",
         ),
         (
             "en",
@@ -292,7 +352,7 @@ def test_experience_requires_and_rechecks_significant_benefit(
             "2. Human feedback",
             "never extract a team decision (decision) or task progress (timeline) as an experience",
             "## Checks before output",
-            "Discard it if it merely restates a team decision (decision) or task progress (timeline)",
+            "Discard it if it merely restates task requirements, a team decision (decision) or task progress (timeline)",
         ),
     ],
     ids=["zh", "en"],
@@ -303,6 +363,6 @@ def test_experience_prompt_distinguishes_team_rules_and_progress(
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     assert decision in system
     assert timeline in system
-    assert system.index("- experience") < system.index(boundary) < system.index(feedback)
-    assert system.index(feedback) < system.index(exclusion) < system.index(checks)
+    assert system.index("- experience") < system.index(boundary) < system.rindex(feedback)
+    assert system.rindex(feedback) < system.index(exclusion) < system.index(checks)
     assert discard in system.split(checks)[1]

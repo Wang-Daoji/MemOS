@@ -109,6 +109,7 @@ def _row(mid, role, content):
 _MESSAGES = [
     _row("ask", "user", "Keep the pool at 8 connections."),
     _row("reply", "assistant", "Set the pool to 8 connections after the timeout tests failed."),
+    _row("run", "tool", "Timeout tests passed."),
 ]
 _DRAFTS = {
     "decision": {
@@ -128,7 +129,14 @@ _DRAFTS = {
         "content": "Pool size 8 after the timeout tests failed.",
         "message_id": "reply",
         "quote": "after the timeout tests failed",
-        "card": {"task": "pool", "problem": "timeouts", "apply_steps": "use 8"},
+        "card": {
+            "task": "pool",
+            "problem": "timeouts",
+            "apply_steps": "use 8",
+            "validation": "Timeout tests passed.",
+            "signal": "test",
+            "status": "verified",
+        },
     },
 }
 

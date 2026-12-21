@@ -39,12 +39,13 @@ CHATTER_QUESTION = (
     "with no member conclusions, agreed practices, reusable lessons or verifiable progress?"
 )
 
-# A supported practice may be reusable before it has been verified.
+# Successful execution has already been checked against the Episode.
 USABLE_QUESTION = (
-    "`drafts` 里 id 为 `{draft_id}` 的经验卡，是否给出了有本段依据、下次可执行的做法或可避开的失败尝试？"
-    "有具体依据但尚未验证的方案可作为候选，不能仅因缺少成功结果而拒绝。"
-    "只有过程、空泛建议、无依据的猜测或仅有笔记自述时答 no。"
-    "材料不全、无法判断时答 unsure。"
+    "`drafts` 里 id 为 `{draft_id}` 的经验卡，是否给出了下次遇到同类问题时能直接执行的具体做法？"
+    "结合本条草稿的 card、quote、message 和 context 判断。做法具体、可复用，且所给材料没有明显矛盾时，答 yes。"
+    "若步骤无法执行，或材料明确显示 card.validation 与本次做法无关、与卡片结论矛盾，或 card.signal 与验证事件明显不符，答 no。成功前有失败尝试不影响判断。"
+    "只有过程、空泛建议、无依据的猜测或仅有笔记自述时答 no。材料不全、无法判断时答 unsure。"
+    "验证引文可以来自另一条消息。未提供完整操作过程、验证消息全文或额外上下文，本身不构成拒绝理由。无需重新证明执行成功，也不重新统计试错步数或估算 Token。"
 )
 
 _QUESTION_CHARS = 800
@@ -175,7 +176,7 @@ def experience_questions(drafts: list[dict]) -> dict[str, dict[str, Any]]:
 
 
 def keeps_experience(answers: dict[str, Answer], draft: dict) -> bool:
-    """An explicit no drops the card; unsure keeps it as a candidate."""
+    """An explicit no drops the card; unsure leaves it unchanged."""
     return answered_yes(answers, f"usable:{draft['draft_id']}", default=True)
 
 

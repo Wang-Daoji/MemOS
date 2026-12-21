@@ -105,7 +105,8 @@ def _lane_hub():
                 if text.startswith("Pool size")
                 else [{**draft, "kind": "timeline"},
                       {**draft, "kind": "experience",
-                       "card": {"task": "pool", "problem": text, "apply_steps": text}}]
+                       "card": {"task": "pool", "problem": text, "apply_steps": text,
+                                "validation": text, "signal": "user", "status": "verified"}}]
             )  # fmt: skip
             return extract_reply(
                 scope, {"episode_summary": "connection pool sizing " + text, "drafts": drafts}
@@ -206,7 +207,10 @@ def _lanes(add_store, episode_id):
 
 
 def test_entry_commits_on_one_topic_do_not_conflict(add_store, project_db, space, monkeypatch):
-    first, second = "Raised the pool after timeouts.", "Lowered the idle timeout."
+    first, second = (
+        "Raised the pool after timeouts. Pool tests passed.",
+        "Lowered the idle timeout. Pool tests passed.",
+    )
     ctx, ids, before = _two_attached(add_store, project_db, _lane_hub(), first, second)
     runs = _race(monkeypatch, project_db, ctx)
     assert sorted(runs) == sorted((eid, 0) for eid in ids)  # no retry: no version failure
@@ -420,7 +424,7 @@ def test_partial_staging_repair_preserves_completed_drafts():
 def test_concurrent_same_experience_refreshes_only_new_candidate(
     add_store, project_db, space, monkeypatch
 ):
-    text = "Raised the pool after timeouts."
+    text = "Raised the pool after timeouts. Pool tests passed."
     ctx, _, _ = _two_attached(add_store, project_db, _lane_hub(), text, text)
     runs = _race(monkeypatch, project_db, ctx)
     late = add_store.load_episode(runs[0][0])

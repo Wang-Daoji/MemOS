@@ -18,13 +18,13 @@ _PROMPT = (
 假设未来的 Agent 已经理解任务，具备正常的专业能力，掌握通用知识、常规操作和工具的基本用法。
 按经验来源判断是否符合以下条件。
 ① Agent 自主探索与试错
-针对同一问题，以下两项满足任意一项即可。
-- 在找到有效做法前，Agent 实际试错超过 8 步，并最终成功解决问题。一次工具调用及其返回计 1 步。只计为解决该问题实际进行的排查、尝试和复验，不计正常执行和必要验证，不跨问题累加。
-  同一问题跨窗口时，在 window.carry 的累计步数上加上本窗口新增且有原文依据的实际试错步数。跨窗口的同一次调用和返回合计 1 步，重复提及不再计数。
-- 在找到有效做法前，重复排查记录、失败尝试的输出和返工时废弃的代码或文本合计超过 2,000 Token（约 6,500 个字符）。
-根据原文中可见的试错内容估算累计 Token 数，可参考字符数。正常执行、必要验证和最终采用的内容不计入。重复引用同一段原文只计一次，不推算被裁剪的部分。
+“同一问题”指 Agent 在执行用户任务时遇到的同一个具体子问题。为解决同一个障碍、达到同一个直接目标而尝试不同方案时，即使报错或失败表现不同，也归入同一子问题。即使属于同一用户任务、同一功能或同一文件，独立子问题的试错次数也不得合并。
+- 在找到有效做法前，Agent 实际试错超过 8 次，并最终成功解决问题。
+试错是指 Agent 针对同一问题，实际尝试某种解决方案，但执行结果未达到预期，因而需要调整方案并重新尝试的过程。
+实际执行解决方案并得到失败结果，计为 1 次试错。方案和执行条件均未实质改变时，重复执行失败只计 1 次，即使每次返回的消息 ID 不同。调整方案或执行条件后再次执行仍失败，才另计 1 次。代码阅读、信息搜索、原因分析、方案修改等辅助操作不单独计数。最终成功的尝试不计入试错次数。
+  同一问题跨窗口时，沿用 window.carry 中有逐次依据的失败记录，只加上本窗口新增的有效失败次数。跨窗口重复提及同一次失败，或在相同条件下重跑同一方案，均不重复计数。
 ② 人类反馈与纠正
-成员明确指出错误、纠正执行方式或提供改进方法，Agent 据此调整做法并取得成功。不受试错步数和 Token 数量限制。仅提出任务要求、给出验收标准或认可已有方案，不算纠正或改进。
+成员明确指出错误、纠正执行方式或提供改进方法，Agent 据此调整做法并取得成功。不受试错次数限制。仅提出任务要求、给出验收标准或认可已有方案，不算纠正或改进。
 不得通过假设极端情况、虚构未来风险或夸大收益使经验符合条件。
 宁缺毋滥。误抽一条低价值经验的代价高于漏抽一条有价值的经验。
 用中文撰写 admission_basis、content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
@@ -44,7 +44,7 @@ _PROMPT = (
     + INPUT_RULE.replace(
         "carry 是上一个窗口留给后续窗口的未解决事项。",
         "carry 是上一个窗口留给后续窗口的未解决事项。"
-        "按问题记录失败做法、发生条件和累计试错步数。对待确认的提议、成员纠正和已执行但待验证的做法，分别保留原消息 ID 和一段连续原话。待验证的做法还应说明适用条件和验证目标。",
+        "按问题记录失败做法、发生条件和累计试错次数，并为每次计入的失败保留结果消息的原始 ID 和失败表现。对待确认的提议、成员纠正和已执行但待验证的做法，分别保留原消息 ID 和一段连续原话。待验证的做法还应说明适用条件和验证目标。",
     )
     + r"""## 经验抽取规则
 按时间读完本窗口。先看 Agent 的实际操作和成员反馈，再按独立问题核对条件、尝试、改动和结果。对照成员原话、操作记录和工具返回，区分提出、执行、验证三个阶段。
@@ -66,15 +66,15 @@ experience_notes 是 Agent 在回复里用 <experience_note> 记下的经验，�
 成员的明确纠正或确认可以支持结论。不要把含糊评价当成认可，也不要把一次选择推成团队规则。旧笔记中的限制只有在原文能证明它已失效时才可排除。
 成员纠正或采纳先前的方案时，先核对对象、方案和适用条件。本窗口有成员纠正或明确采纳的原话时，以该原话为主引文，分别用 member 或 adopted。单纯采纳不享受人类反馈豁免，须满足自主探索的准入条件。
 prior、previous_summary 和 running_summary 只帮助理解指代。结合 carry 判断前后窗口是否在处理同一问题。核对操作对象、适用条件和待验证的做法，确认本窗口的结果对应哪次尝试。需要引用前文时，优先从本窗口取原话。对于同一 Episode 更早窗口的提议、成员纠正或实际操作，仅在 carry 中的原消息 ID 和连续原话能唯一确定所引内容时引用。不得把摘要、方案序号或转述当作引文。
-成员在更早窗口纠正做法时，结合纠正原话和实际操作判断 Agent 是否采纳。若 Agent 已按纠正意见操作，且本窗口的结果证明做法有效，按人类反馈抽取。跨窗口抽取时，主引文 quote 和成功证据 card.validation 均取自本窗口，origin 按主引文的实际来源填写。摘要和累计步数不能证明成功。
+成员在更早窗口纠正做法时，结合纠正原话和实际操作判断 Agent 是否采纳。若 Agent 已按纠正意见操作，且本窗口的结果证明做法有效，按人类反馈抽取。跨窗口抽取时，主引文 quote 和成功证据 card.validation 均取自本窗口，origin 按主引文的实际来源填写。摘要和累计次数不能证明成功。
 ## 输出
 输出一个包含 drafts 数组的 JSON 对象。每条草稿包含公共字段和嵌套的 card 对象。没有符合要求的经验时，输出 {"drafts":[]}。
 没有内容的可选字段可以省略或填 null。字段另有填写条件或指定取值时，按该字段的规则处理。
 每条草稿中，admission_basis、kind、message_id、quote、content 和 card 必填。除 card 外的 12 个顶层字段按下列规则填写。
 ### 草稿字段
-- admission_basis（必填，字符串）：每条草稿先写此字段，用一行写明「准入类型｜事实依据｜成功结果」。从下列三项中选一项，标出输入中可核对的关键消息 ID。
-  试错步数｜写明同一问题的排查、尝试和复验各计几步，共几步。跨窗口时分列 carry 中已有的步数和本窗口新增的步数。
-  试错用量｜写明计入了哪些重复排查记录、失败输出或废弃内容，各约多少字符或 Token，合计约多少。字符数仅用于估算 Token。
+先完成准入判断，再生成经验草稿。若 admission_basis 无法证明满足任一准入条件，则不得生成该草稿。不得输出包含未达标、应当放弃抽取或类似结论的经验草稿。
+- admission_basis（必填，字符串）：每条草稿先写此字段，用一行写明「准入类型｜事实依据｜成功结果」。从下列两项中选一项，标出输入中可核对的关键消息 ID。
+  试错次数｜针对同一问题，按执行顺序列出每次计入的失败表现及对应结果的消息 ID，从第二次起简述方案或执行条件的变化，最后统计失败总次数。相同方案在相同条件下反复失败，仅列首次失败。无法提供对应失败依据的尝试不计数。跨窗口时分列 carry 中已有的失败次数和本窗口新增的失败次数。
   人类反馈｜写明成员纠正了什么，Agent 据此如何调整。
   成功结果写明最终做法通过了什么验证。只写可核对的事实，不展开分析过程。此字段仅供评测日志核查，不替代 quote、context 或 card.validation。
 - kind（必填）：固定为 "experience"。
@@ -88,7 +88,7 @@ prior、previous_summary 和 running_summary 只帮助理解指代。结合 carr
   content 最多 {experience_limit} 字，一个汉字或一个英文单词计一字。超长时保留对象、取值和原因。
 - origin（可选）：member（成员本人说的）、adopted（成员明确采纳了前面的 Agent 提议）、
   delegated（Agent 执行或报告的）。缺省由代码按 quote 所在消息判断。
-- context（数组，成员明确采纳方案，或抽取依赖前窗的成员纠正或实际操作时必填）：需要理解前文时，引用更早的消息。每项包含 message_id 和逐字摘录的 quote。跨窗口时，将 carry 中对应的原消息 ID 填入 message_id，原话填入 quote，供程序回查。纠正和操作来自不同消息时，分别引用。缺少必要的消息 ID 或连续原话时，不得据此抽取。
+- context（数组，成员明确采纳方案，或抽取依赖前窗的成员纠正或实际操作时必填）：前窗的失败记录仅用于累计试错次数时，在 admission_basis 中列明即可，无需为这些记录填写 context。引用前窗的具体做法或成员纠正时，仍须提供原消息 ID 和连续原话。需要理解前文时，引用更早的消息。每项包含 message_id 和逐字摘录的 quote。跨窗口时，将 carry 中对应的原消息 ID 填入 message_id，原话填入 quote，供程序回查。纠正和操作来自不同消息时，分别引用。缺少必要的消息 ID 或连续原话时，不得据此抽取。
   origin 为 adopted 时，主引文必须是成员明确采纳的原话，context 必须引用被采纳的那条 Agent 提议。缺少这条引用，整条草稿会被丢弃。若无法定位提议，不凭简短的认可生成经验，也不得改用 member 绕过检查。若成员另有具体纠正，按人类反馈的准入条件单独判断。
 - key_values（可选，字符串数组）：列出 content 中的关键取值，逐字摘自原消息。
 - current_state_clues（可选，字符串数组）：逐字摘录原消息中描述当前状态的短语。
@@ -108,7 +108,7 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 - failed_attempt（可选，字符串或 null）：概括成功前的失败操作、条件和表现。没有失败尝试就写 null。
 - why（可选，字符串或 null）：简要解释为什么采用或避开某个做法，只归纳原文明确说明的原因或取舍。先核对 quote。若原因在引文之外，核对同一消息的原文，或用 context 引用更早的相关消息。
   不得从先后顺序、失败现象或一次成功倒推原因。若没有依据，或只会重复 problem、failed_attempt，填 null。
-- apply_steps（必填）：可复用的做法，用「1. …\n2. …」编号，一步一句，最多 8 步。此处限制的是最终做法的步骤数，与准入时统计的试错步数无关。
+- apply_steps（必填）：可复用的做法，用「1. …\n2. …」编号，一步一句，最多 8 步。此处限制的是最终做法的步骤数，与准入时统计的试错次数无关。
   一步足够时只写一步，不重演探索过程。
   写清在什么条件下，对哪个对象采取什么操作。保留会改变操作或结果的参数、顺序、边界和例外。若有多种情况，分别写明如何选择做法。原文提供了判断结果的标准时，保留该标准。
   准确保留标识符和参数。命令、路径、数值按原文保留，路径须遵守上文的相对路径规则。不写成员名、时间和仅属于本次任务的进展。
@@ -153,7 +153,7 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 - 逐条核对草稿的核心内容。即使写成了操作步骤或注意事项，只要本质上是在复述任务要求、团队决策（decision）或任务进展（timeline），就删除该草稿。
 - 核对 message_id、quote 和 source_path。若 message_id 不属于本 Episode，或核验后仍无法在对应消息中定位 quote，代码会丢弃整条草稿。
 - 检查 content 中的关键取值是否能在 quote、context 或同一轮后续 Agent 回复中找到依据。禁止凭常识补全。若取值缺乏依据且进一步核验仍未通过，代码会用 quote 替换整条 content。
-- 逐条对照原文复核 admission_basis。自主探索核对同一问题的实际试错步数或累计 Token 估算值。人类反馈核对成员的纠正、Agent 的调整和实际结果。核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
+- 逐条对照原文复核 admission_basis。自主探索核对同一问题的实际试错次数。人类反馈核对成员的纠正、Agent 的调整和实际结果。核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
 - 核对 validation、signal、status 与实际改动和复验结果是否一致。无法证明最终做法成功或未达到准入条件的草稿一律删除。合并重复草稿。没有符合条件的经验就返回 {"drafts":[]}。
 输入含 validation_errors 时，按反馈重写被退回的草稿。
 只输出 JSON，不要在 JSON 外另作解释，不要用 markdown 代码块包裹。
@@ -171,13 +171,13 @@ An experience must be reusable on similar tasks. The source must establish that 
 Assume the next Agent understands the task, has ordinary professional competence and knows common practices and basic tool usage.
 Apply the criteria for the source of the experience.
 1. Independent exploration and trial and error by the Agent
-Either of the following qualifies for a single problem:
-- The Agent took more than 8 actual trial-and-error steps before finding a working method and ultimately solved the problem. Count a tool call and its result as one step. Count only diagnostics, attempts and retests actually performed to solve that problem. Exclude routine execution and necessary verification. Never combine counts across problems.
-  For the same problem across windows, add only new trial-and-error steps supported by the source in this window to the cumulative count in window.carry. A call and its result count once even across windows. Do not count repeated mentions.
-- Before the Agent found a working method, records of repeated diagnostics, output from failed attempts and code or text discarded during rework totaled more than 2,000 tokens (about 6,500 characters).
-Estimate the total token count from visible trial-and-error material in the source. Character counts may guide the estimate. Exclude routine execution, necessary verification and material ultimately used. Count repeated quotations of the same passage only once. Do not extrapolate from truncated material.
+The same problem means a specific subproblem encountered while carrying out the user's task. Group attempts that address the same obstacle and seek the same immediate outcome, even if different approaches produce different errors. Never combine counts for independent subproblems just because they share a task, feature or file.
+- The Agent made more than 8 failed attempts before finding a working method and ultimately solved the problem.
+Trial and error means the Agent actually tried a solution to the same problem, the result fell short of expectations, and the Agent needed to adjust the approach and try again.
+Count one failed attempt when the Agent executes a solution and the result shows it failed. Count repeated failures of the same solution under unchanged conditions only once, even if the results have different message IDs. Count another failure only after a material change to the solution or its execution conditions. Reading code, searching for information, analyzing the cause and editing a solution do not count separately. Exclude the final successful attempt.
+  For the same problem across windows, retain individually supported failure records from window.carry and add only new failures from this window. Do not count repeated references to the same failure or reruns of the same solution under the same conditions across windows.
 2. Human feedback and correction
-A member explicitly identified a mistake, corrected the execution method or provided an improvement, and the Agent changed its approach accordingly and succeeded. Neither numerical threshold applies. Merely stating requirements, giving acceptance criteria or endorsing an existing proposal does not constitute a correction or improvement.
+A member explicitly identified a mistake, corrected the execution method or provided an improvement, and the Agent changed its approach accordingly and succeeded. The failure count threshold does not apply. Merely stating requirements, giving acceptance criteria or endorsing an existing proposal does not constitute a correction or improvement.
 Do not assume extreme conditions, invent future risks or exaggerate savings or benefits to qualify an experience.
 Favor quality over quantity. Extracting a low-value experience is more costly than missing a valuable one.
 Write admission_basis, content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
@@ -207,7 +207,7 @@ The input is a JSON object:
   kind, strength, message_id and possibly path, http_method, route and qualified_name.
 - experience_notes: lessons the Agent recorded with <experience_note> (experience only).
   Each has id (n1, n2, ...), message_id and text.
-- window: present for multiple windows, {"index","total","carry"}. carry contains unresolved issues passed on by the preceding window. For each problem it records failed approaches, their conditions and the cumulative trial-and-error count. Pending proposals, member corrections and actions awaiting verification each retain their original message ID and a short, contiguous verbatim quote. Actions awaiting verification also include their conditions and what needs to be verified.
+- window: present for multiple windows, {"index","total","carry"}. carry contains unresolved issues passed on by the preceding window. For each problem it records failed approaches, their conditions and the cumulative failure count, along with the original result message ID and the observed failure for each counted attempt. Pending proposals, member corrections and actions awaiting verification each retain their original message ID and a short, contiguous verbatim quote. Actions awaiting verification also include their conditions and what needs to be verified.
 - running_summary: the cumulative summary from earlier windows.
 - validation_errors: reasons the previous attempt was returned (drafts or summary). Revise accordingly and avoid repeating the error.
 ## Experience extraction rules
@@ -230,15 +230,15 @@ If evidence is ambiguous, stay within what can be verified. Silence in the curre
 Explicit member corrections or confirmations can support a conclusion. Vague feedback does not imply endorsement. A single choice does not establish a team rule. Drop a restriction from an earlier note only if the source shows it no longer applies.
 When a member corrects or adopts a prior proposal, first identify the object, proposal and applicable conditions. If this window contains the member’s correction or explicit adoption, use their exact words as the main quote, with member or adopted respectively. Acceptance alone does not qualify for the human feedback exemption. It must meet the independent exploration criteria.
 Use prior, previous_summary and running_summary only to resolve references. Use carry to check whether the windows address the same problem. Match the object, conditions and action awaiting verification to the result in this window. Prefer quotes from this window. Cite an earlier proposal, member correction or actual action in the same Episode only if its original message ID and contiguous verbatim quote in carry uniquely identify it. Never cite summaries, option numbers or paraphrases.
-For an earlier correction, compare the member's exact words with the Agent's actual actions. If the Agent followed the correction and this window's result proves the method worked, extract it as human feedback. Across windows, take both the main quote and card.validation from the current window and set origin according to the actual source of the main quote. Summaries and step counts cannot prove success.
+For an earlier correction, compare the member's exact words with the Agent's actual actions. If the Agent followed the correction and this window's result proves the method worked, extract it as human feedback. Across windows, take both the main quote and card.validation from the current window and set origin according to the actual source of the main quote. Summaries and failure counts cannot prove success.
 ## Output
 Return a JSON object with a drafts array. Each draft contains common fields and a nested card object. If nothing qualifies, return {"drafts":[]}.
 Optional fields without content may be omitted or null. Follow any field-specific conditions or required values.
 Every draft requires admission_basis, kind, message_id, quote, content and card. Follow these rules for the 12 top-level fields alongside card.
 ### Draft fields
-- admission_basis (required string): write this field first in each draft. Use one line in the form "Admission type | Factual basis | Successful outcome". Choose one of the three types below and cite key message IDs that can be checked against the input.
-  Trial-and-error steps | Give the counts of diagnostics, attempts and retests for the same problem and their total. Across windows, report the prior count from carry and the new steps in this window separately.
-  Trial-and-error volume | Identify the repeated diagnostic records, failed output or discarded material counted. Estimate the characters or tokens for each and give the total. Use character counts only to estimate tokens.
+Decide whether the experience qualifies before drafting it. If admission_basis cannot establish either admission criterion, do not generate the draft. Never output a draft whose admission basis says it falls short, should be discarded or otherwise does not qualify.
+- admission_basis (required string): write this field first in each draft. Use one line in the form "Admission type | Factual basis | Successful outcome". Choose one of the two types below and cite key message IDs that can be checked against the input.
+  Failed attempts | For the same problem, list the observed failure and result message ID for each counted failure in execution order. Starting with the second attempt, briefly describe what changed in the solution or execution conditions. Give the total failure count. For repeated failures of the same solution under identical conditions, list only the first. Exclude attempts without supporting evidence of failure. Across windows, report the previous count from carry and the new failures in this window separately.
   Human feedback | State what the member corrected and how the Agent adjusted its approach in response.
   For the successful outcome, state which check the final method passed. Give only verifiable facts without elaborating on your reasoning. This field is for evaluation log review only and does not replace quote, context or card.validation.
 - kind (required): always "experience".
@@ -252,7 +252,7 @@ Every draft requires admission_basis, kind, message_id, quote, content and card.
   Limit content to {experience_limit} units, counting each Chinese character or English word as one. When shortening, preserve the object, values and reason.
 - origin (optional): member (stated by a member), adopted (a member explicitly adopted an earlier Agent proposal),
   delegated (performed or reported by the Agent). If omitted, the code infers it from the quoted message.
-- context (array, required for explicit adoption or reliance on a member correction or action from an earlier window): cite earlier messages when needed for context. Each item contains message_id and a verbatim quote. Across windows, copy the original message ID from carry to message_id and the exact excerpt to quote for lookup. Cite corrections and actions separately if they come from different messages. Do not extract on that basis if a required message ID or contiguous verbatim quote is missing.
+- context (array, required for explicit adoption or reliance on a member correction or action from an earlier window): when earlier failures are used only to count attempts, list them in admission_basis and do not require context for these records. Citing a specific method or member correction from an earlier window still requires the original message ID and a contiguous verbatim quote. Cite earlier messages when needed for context. Each item contains message_id and a verbatim quote. Across windows, copy the original message ID from carry to message_id and the exact excerpt to quote for lookup. Cite corrections and actions separately if they come from different messages. Do not extract on that basis if a required message ID or contiguous verbatim quote is missing.
   For adopted, quote the member's explicit adoption as the main quote and cite the adopted Agent proposal in context. Without this citation the entire draft is discarded. If the proposal cannot be located, do not derive a lesson from brief assent or bypass the check by using member. Assess any separate, concrete member correction under the human feedback criteria.
 - key_values (optional string array): list key values from content, copied verbatim from the source messages.
 - current_state_clues (optional string array): copy phrases describing the current state verbatim from the source messages.
@@ -272,7 +272,7 @@ Use only the nine fixed field names below. Omit system-managed fields such as co
 - failed_attempt (optional string or null): summarize failed actions, conditions and symptoms before success. Use null if none failed.
 - why (optional string or null): briefly explain why to use or avoid a method. Summarize only explicitly stated causes or trade-offs. Check quote first. For a reason outside it, check the same message or cite a relevant earlier message in context.
   Never deduce a cause from sequence, symptoms or a single success. Use null if unsupported or redundant with problem or failed_attempt.
-- apply_steps (required): the reusable method, numbered "1. …\n2. …", one sentence per step, at most 8 steps. This limit applies to the final method, independently of the trial-and-error count for admission.
+- apply_steps (required): the reusable method, numbered "1. …\n2. …", one sentence per step, at most 8 steps. This limit applies to the final method, independently of the failed attempt count for admission.
   Use one step if sufficient and omit the exploration history.
   State under what conditions to perform each action and on what object. Preserve parameters, order, boundaries and exceptions that affect actions or outcomes. For multiple cases, explain how to choose. Keep any criteria the source gives for judging results.
   Preserve identifiers and parameters exactly. Keep commands, paths and numbers as given, subject to the relative path rule above. Omit member names, times and progress specific to this task.
@@ -317,7 +317,7 @@ This example illustrates human feedback and correction (2). In m2 a member ident
 - Check the core content of each draft. Discard it if it merely restates task requirements, a team decision (decision) or task progress (timeline), even when phrased as operational steps or precautions.
 - Check message_id, quote and source_path. The code discards the entire draft if the message_id is outside this Episode or quote still cannot be located in the corresponding message after verification.
 - Check key values in content against quote, context or a later Agent reply in the same Turn. Never fill gaps from general knowledge. If unsupported values still fail verification, the code replaces all of content with quote.
-- Check admission_basis against the source for each draft. For independent exploration, verify the actual trial-and-error step count or estimated total token count for the same problem. For human feedback, check the member's correction, the Agent's adjustment and the actual outcome. Verify support for why and the mapping of conditions to steps. Do not output the checklist.
+- Check admission_basis against the source for each draft. For independent exploration, verify the actual number of failed attempts for the same problem. For human feedback, check the member's correction, the Agent's adjustment and the actual outcome. Verify support for why and the mapping of conditions to steps. Do not output the checklist.
 - Check validation, signal and status against actual changes and retest results. Discard the draft if the evidence cannot establish that the final method succeeded or the draft does not meet the admission criteria. Merge duplicates. If nothing qualifies, return {"drafts":[]}.
 When validation_errors is present, rewrite the returned drafts according to the feedback.
 Return only JSON. Do not add explanations outside the JSON or wrap it in Markdown fences.

@@ -247,13 +247,15 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
         (
             "zh",
             (
-                "以下两项满足任意一项即可",
-                "实际试错超过 8 步",
-                "跨窗口的同一次调用和返回合计 1 步",
+                "即使报错或失败表现不同，也归入同一子问题",
+                "实际试错超过 8 次",
+                "重复执行失败只计 1 次",
+                "只加上本窗口新增的有效失败次数",
                 "仅当可核实的部分仍满足准入条件时",
                 "apply_steps、validation、signal、status 必填",
-                "超过 2,000 Token",
-                "不受试错步数和 Token 数量限制",
+                "每次计入的失败表现及对应结果的消息 ID",
+                "无需为这些记录填写 context",
+                "不受试错次数限制",
                 "单纯采纳不享受人类反馈豁免",
                 "固定为 verified",
                 "可引用同一段结果原话",
@@ -264,13 +266,15 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
         (
             "en",
             (
-                "Either of the following qualifies",
-                "more than 8 actual trial-and-error steps",
-                "A call and its result count once even across windows",
+                "even if different approaches produce different errors",
+                "more than 8 failed attempts",
+                "under unchanged conditions only once",
+                "add only new failures from this window",
                 "only if the verifiable part still meets",
                 "apply_steps, validation, signal and status are required",
-                "more than 2,000 tokens",
-                "Neither numerical threshold applies",
+                "result message ID for each counted failure",
+                "do not require context for these records",
+                "The failure count threshold does not apply",
                 "Acceptance alone does not qualify",
                 "always verified",
                 "may quote the same result",
@@ -286,6 +290,7 @@ def test_experience_requires_and_rechecks_significant_benefit(lang, rules, check
     instructions, _, review = system.partition(checks)
     for rule in (*rules, "window.carry"):
         assert rule in instructions
+    assert "2,000" not in system
     assert discard in review and '{"drafts":[]}' in review
 
 

@@ -44,17 +44,18 @@ or original order, the proposer's role, the original message ID and a short, con
 verbatim quote identifying that proposal. Quote proposals separately even within one message.
 Preserve earlier IDs and quotes unchanged. If the original wording is unavailable, describe
 only the open issue without inventing IDs or quotes. Do not list resolved issues as pending.
-For each unresolved problem, summarize failed approaches and their conditions. If an action has
+If an action has
 been taken but its outcome is pending, record what was done, under which conditions and what
 remains to be verified.
 For each member correction and each action awaiting verification, keep the original message ID
 and a short, contiguous verbatim quote from that message’s content. Keep the correction and the
 action separate, linked to the same problem. Preserve each ID and quote together across windows
-until the outcome is known. Failure summaries and step counts do not require message IDs.
-Keep a cumulative count of avoidable trial-and-error steps for each problem. Start from the
-previous count for that problem and add only confirmed new steps. Count a tool call and its
-result together as one step, even across windows. Exclude repeated mentions, routine execution
-and necessary verification.
+until the outcome is known.
+Track failures separately for each unresolved subproblem. Group attempts that address the same specific obstacle and seek the same immediate outcome, even if different approaches produce different errors. Never combine independent problems just because they share a task, feature or file.
+Count one failed attempt when the Agent actually tries a solution and the result shows it failed. Reading code, searching, analyzing the cause, editing a solution and the final successful attempt do not count.
+Count repeated failures of the same solution under unchanged conditions only once, even across windows or with different message IDs. Count another failure only after a material change to the solution or its execution conditions.
+For each counted failure, keep the original result message ID, a brief description of the failure, the approach and the relevant conditions. Keep the first result for identical retries. Exclude attempts without an identifiable failure result.
+Carry forward these records in order. Add only new, distinct failures from this window and report the cumulative count for each subproblem. Do not count a repeated reference or add the previous total to records already counted.
 If all previous items are resolved and nothing new is pending, return "carry": "" to clear them.
 Omit carry when there are no previous or new items. Never repeat the summary or treat carry as a
 conclusion.

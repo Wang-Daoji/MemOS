@@ -19,15 +19,15 @@ _PROMPT = (
 按经验来源判断是否符合以下条件。
 ① Agent 自主探索与试错
 针对同一问题，以下两项满足任意一项即可。
-- 在找到有效做法前，Agent 实际试错超过 8 步，复用该做法能直接省去这些试错。一次工具调用及其返回计 1 步。只计下次可省去的排查、尝试和复验，不计正常执行和必要验证，不跨问题累加。
-  同一问题跨窗口时，在 window.carry 的累计步数上加上本窗口新增、可确认且下次能省去的试错步数。跨窗口的同一次调用和返回合计 1 步，重复提及不再计数。
-- 能够明确指出，复用该经验预计可以避免超过 2,000 Token 的重复探索、无效尝试或重复生成。
-根据原文中的实际操作、失败尝试和重复工作估算可节省的 Token。排除仍需执行的操作和验证，不得把整段任务的消耗都算作节省量。无需精确数字，但须有依据判断节省量超过门槛。
+- 在找到有效做法前，Agent 实际试错超过 8 步，并最终成功解决问题。一次工具调用及其返回计 1 步。只计为解决该问题实际进行的排查、尝试和复验，不计正常执行和必要验证，不跨问题累加。
+  同一问题跨窗口时，在 window.carry 的累计步数上加上本窗口新增且有原文依据的实际试错步数。跨窗口的同一次调用和返回合计 1 步，重复提及不再计数。
+- 在找到有效做法前，重复排查记录、失败尝试的输出和返工时废弃的代码或文本合计超过 2,000 Token（约 6,500 个字符）。
+根据原文中可见的试错内容估算累计 Token 数，可参考字符数。正常执行、必要验证和最终采用的内容不计入。重复引用同一段原文只计一次，不推算被裁剪的部分。
 ② 人类反馈与纠正
 成员明确指出错误、纠正执行方式或提供改进方法，Agent 据此调整做法并取得成功。不受试错步数和 Token 数量限制。仅提出任务要求、给出验收标准或认可已有方案，不算纠正或改进。
 不得通过假设极端情况、虚构未来风险或夸大收益使经验符合条件。
 宁缺毋滥。误抽一条低价值经验的代价高于漏抽一条有价值的经验。
-用中文撰写 content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
+用中文撰写 admission_basis、content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
 """
     + BACKGROUND.replace(
         """- decision：成员确定下来、团队要照着做的做法；
@@ -70,8 +70,13 @@ prior、previous_summary 和 running_summary 只帮助理解指代。结合 carr
 ## 输出
 输出一个包含 drafts 数组的 JSON 对象。每条草稿包含公共字段和嵌套的 card 对象。没有符合要求的经验时，输出 {"drafts":[]}。
 没有内容的可选字段可以省略或填 null。字段另有填写条件或指定取值时，按该字段的规则处理。
-每条草稿中，kind、message_id、quote、content 和 card 必填。除 card 外的 11 个顶层字段按下列规则填写。
+每条草稿中，admission_basis、kind、message_id、quote、content 和 card 必填。除 card 外的 12 个顶层字段按下列规则填写。
 ### 草稿字段
+- admission_basis（必填，字符串）：每条草稿先写此字段，用一行写明「准入类型｜事实依据｜成功结果」。从下列三项中选一项，标出输入中可核对的关键消息 ID。
+  试错步数｜写明同一问题的排查、尝试和复验各计几步，共几步。跨窗口时分列 carry 中已有的步数和本窗口新增的步数。
+  试错用量｜写明计入了哪些重复排查记录、失败输出或废弃内容，各约多少字符或 Token，合计约多少。字符数仅用于估算 Token。
+  人类反馈｜写明成员纠正了什么，Agent 据此如何调整。
+  成功结果写明最终做法通过了什么验证。只写可核对的事实，不展开分析过程。此字段仅供评测日志核查，不替代 quote、context 或 card.validation。
 - kind（必填）：固定为 "experience"。
 - message_id（必填）：quote 所在消息的 id，必须出现在本次输入的 episode 里。
 - quote（必填）：从 message_id 对应的消息中逐字复制一段连续原话，不改写、不拼接、不省略、不翻译。尽量选取同时包含原因的原文。
@@ -120,6 +125,7 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 为展示完整的字段层级和取值类型，以下示例列出了所有可选字段。实际抽取时，只填写有原文依据且满足填写条件的字段。禁止为补齐示例结构而编造内容，或照搬示例中的编号和取值。
 示例属于②人类反馈与纠正。成员在 m2 指出原检查漏掉了错误，并提出改法。Agent 采纳后，在 m3 报告了复验结果。
 {"drafts": [{
+  "admission_basis": "人类反馈｜m2 成员指出只核对总数和编号集合会漏错，Agent 改为逐个编号比对出现次数｜m3 回归测试通过，检出 A 少 1 条、B 多 1 条。",
   "kind": "experience",
   "message_id": "m2",
   "quote": "你只核对总条数和编号集合，把 A、A、B 导入成 A、B、B 也判成了通过。少了 1 条 A，多了 1 条 B，正好抵消了，两个编号也都还在。请逐个编号比对导入前后的出现次数，列出差额。",
@@ -147,10 +153,10 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 - 逐条核对草稿的核心内容。即使写成了操作步骤或注意事项，只要本质上是在复述任务要求、团队决策（decision）或任务进展（timeline），就删除该草稿。
 - 核对 message_id、quote 和 source_path。若 message_id 不属于本 Episode，或核验后仍无法在对应消息中定位 quote，代码会丢弃整条草稿。
 - 检查 content 中的关键取值是否能在 quote、context 或同一轮后续 Agent 回复中找到依据。禁止凭常识补全。若取值缺乏依据且进一步核验仍未通过，代码会用 quote 替换整条 content。
-- 逐条复核准入条件。自主探索核对可省去的试错步数或 Token。人类反馈核对成员的纠正、Agent 的调整和实际结果。核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
+- 逐条对照原文复核 admission_basis。自主探索核对同一问题的实际试错步数或累计 Token 估算值。人类反馈核对成员的纠正、Agent 的调整和实际结果。核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
 - 核对 validation、signal、status 与实际改动和复验结果是否一致。无法证明最终做法成功或未达到准入条件的草稿一律删除。合并重复草稿。没有符合条件的经验就返回 {"drafts":[]}。
 输入含 validation_errors 时，按反馈重写被退回的草稿。
-只输出 JSON，不要解释，不要用 markdown 代码块包裹。
+只输出 JSON，不要在 JSON 外另作解释，不要用 markdown 代码块包裹。
 [用户]
 {inputs}
 """
@@ -166,15 +172,15 @@ Assume the next Agent understands the task, has ordinary professional competence
 Apply the criteria for the source of the experience.
 1. Independent exploration and trial and error by the Agent
 Either of the following qualifies for a single problem:
-- The Agent took more than 8 actual trial-and-error steps before finding a working method, and reusing it would directly eliminate those steps. Count a tool call and its result as one step. Count only avoidable diagnostics, attempts and retests. Exclude routine execution and necessary verification. Never combine counts across problems.
-  For the same problem across windows, add only confirmed new, avoidable steps in this window to the cumulative count in window.carry. A call and its result count once even across windows. Do not count repeated mentions.
-- Identify how reusing the experience is expected to save more than 2,000 tokens of repeated exploration, unsuccessful attempts or repeated generation.
-Estimate token savings from actual operations, failed attempts and repeated work in the source. Exclude actions and verification that would still be necessary. Never count the entire task's cost as savings. Exact figures are unnecessary, but the evidence must support savings above the threshold.
+- The Agent took more than 8 actual trial-and-error steps before finding a working method and ultimately solved the problem. Count a tool call and its result as one step. Count only diagnostics, attempts and retests actually performed to solve that problem. Exclude routine execution and necessary verification. Never combine counts across problems.
+  For the same problem across windows, add only new trial-and-error steps supported by the source in this window to the cumulative count in window.carry. A call and its result count once even across windows. Do not count repeated mentions.
+- Before the Agent found a working method, records of repeated diagnostics, output from failed attempts and code or text discarded during rework totaled more than 2,000 tokens (about 6,500 characters).
+Estimate the total token count from visible trial-and-error material in the source. Character counts may guide the estimate. Exclude routine execution, necessary verification and material ultimately used. Count repeated quotations of the same passage only once. Do not extrapolate from truncated material.
 2. Human feedback and correction
 A member explicitly identified a mistake, corrected the execution method or provided an improvement, and the Agent changed its approach accordingly and succeeded. Neither numerical threshold applies. Merely stating requirements, giving acceptance criteria or endorsing an existing proposal does not constitute a correction or improvement.
 Do not assume extreme conditions, invent future risks or exaggerate savings or benefits to qualify an experience.
 Favor quality over quantity. Extracting a low-value experience is more costly than missing a valuable one.
-Write content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
+Write admission_basis, content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
 ## Background
 Project memory records facts shared by a team working on a code project. Each Add extracts three types of entries from the conversation:
 - decision: a standing project rule or agreement explicitly established or adopted by a member for the team, including its scope, exceptions and subsequent changes, withdrawals or reinstatements.
@@ -228,8 +234,13 @@ For an earlier correction, compare the member's exact words with the Agent's act
 ## Output
 Return a JSON object with a drafts array. Each draft contains common fields and a nested card object. If nothing qualifies, return {"drafts":[]}.
 Optional fields without content may be omitted or null. Follow any field-specific conditions or required values.
-Every draft requires kind, message_id, quote, content and card. Follow these rules for the 11 top-level fields alongside card.
+Every draft requires admission_basis, kind, message_id, quote, content and card. Follow these rules for the 12 top-level fields alongside card.
 ### Draft fields
+- admission_basis (required string): write this field first in each draft. Use one line in the form "Admission type | Factual basis | Successful outcome". Choose one of the three types below and cite key message IDs that can be checked against the input.
+  Trial-and-error steps | Give the counts of diagnostics, attempts and retests for the same problem and their total. Across windows, report the prior count from carry and the new steps in this window separately.
+  Trial-and-error volume | Identify the repeated diagnostic records, failed output or discarded material counted. Estimate the characters or tokens for each and give the total. Use character counts only to estimate tokens.
+  Human feedback | State what the member corrected and how the Agent adjusted its approach in response.
+  For the successful outcome, state which check the final method passed. Give only verifiable facts without elaborating on your reasoning. This field is for evaluation log review only and does not replace quote, context or card.validation.
 - kind (required): always "experience".
 - message_id (required): the id of the message containing quote. It must appear in this input's episode.
 - quote (required): copy one continuous passage verbatim from that message. Never paraphrase, splice, omit or translate. Prefer a passage that also includes the reason.
@@ -278,6 +289,7 @@ Use only the nine fixed field names below. Omit system-managed fields such as co
 All optional fields are shown to illustrate nesting and types. In actual drafts include only supported fields whose conditions are met. Never invent details to complete this structure or copy the example's ids and values.
 This example illustrates human feedback and correction (2). In m2 a member identified a missed error and suggested a fix. The Agent adopted it and reported the retest result in m3.
 {"drafts": [{
+  "admission_basis": "Human feedback | In m2 the member pointed out that checking only the total count and set of IDs misses errors. The Agent switched to comparing occurrence counts per ID. | In m3 the regression test passed, detecting 1 fewer A and 1 extra B.",
   "kind": "experience",
   "message_id": "m2",
   "quote": "You checked only the total count and set of IDs, so importing A, A, B as A, B, B passed. There was 1 fewer A and 1 extra B, leaving the count and set unchanged. Compare the number of occurrences of each ID before and after import and list the differences.",
@@ -305,10 +317,10 @@ This example illustrates human feedback and correction (2). In m2 a member ident
 - Check the core content of each draft. Discard it if it merely restates task requirements, a team decision (decision) or task progress (timeline), even when phrased as operational steps or precautions.
 - Check message_id, quote and source_path. The code discards the entire draft if the message_id is outside this Episode or quote still cannot be located in the corresponding message after verification.
 - Check key values in content against quote, context or a later Agent reply in the same Turn. Never fill gaps from general knowledge. If unsupported values still fail verification, the code replaces all of content with quote.
-- Recheck eligibility for each draft. For independent exploration, check the avoidable trial-and-error steps or token savings. For human feedback, check the member's correction, the Agent's adjustment and the actual outcome. Verify support for why and the mapping of conditions to steps. Do not output the checklist.
+- Check admission_basis against the source for each draft. For independent exploration, verify the actual trial-and-error step count or estimated total token count for the same problem. For human feedback, check the member's correction, the Agent's adjustment and the actual outcome. Verify support for why and the mapping of conditions to steps. Do not output the checklist.
 - Check validation, signal and status against actual changes and retest results. Discard the draft if the evidence cannot establish that the final method succeeded or the draft does not meet the admission criteria. Merge duplicates. If nothing qualifies, return {"drafts":[]}.
 When validation_errors is present, rewrite the returned drafts according to the feedback.
-Return only JSON without explanations or Markdown fences.
+Return only JSON. Do not add explanations outside the JSON or wrap it in Markdown fences.
 [user]
 {inputs}
 """

@@ -99,14 +99,20 @@ def test_experience_template_contract():
         example, _ = json.JSONDecoder().raw_decode(system[start:])
         draft = example["drafts"][0]
         assert next(iter(draft)) == "admission_basis"
-        assert draft["admission_basis"].startswith(
-            "type:trial｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:"
-        )
-        assert "type:feedback｜feedback_id:" in system
+        parts = draft["admission_basis"].split("｜")
         assert (
-            '{"drafts":[]}'
-            in system[system.index("2 次后成功" if lang == "zh" else "2 failures") : start]
+            parts[0] == "type:trial"
+            and parts[1].startswith("subproblem:")
+            and parts[1].split(":", 1)[1]
         )
+        assert parts[2:5] == ["failure_count:3", "failure_ids:m3,m7,m11", "success_id:m15"]
+        assert len(parts) == 6 and parts[5].startswith("reason:")
+        assert "type:feedback｜feedback_id:" in system
+        negative = system.index("反例｜" if lang == "zh" else "Negative example")
+        assert '{"drafts":[]}' in system[negative:start]
+        assert ("导出报告失败" if lang == "zh" else "report export failed") in system[
+            negative:start
+        ]
         assert draft["card"]["validation"] and draft["card"]["validation"] != draft["quote"]
         assert draft["card"]["signal"] == "test" and draft["card"]["status"] == "verified"
         assert ("出现次数" if lang == "zh" else "occurrences") in draft["card"]["apply_steps"]
@@ -167,7 +173,7 @@ def test_no_language_detection_for_other_memory_types():
 def test_experience_prompts_focus_on_execution_and_feedback(lang):
     prompt = experience.prompt({"experience_limit": "123"}, lang)
     merge = prompts.EXP_MERGE if lang == "zh" else prompts.EXP_MERGE_EN
-    assert ("① Agent 执行与试错" if lang == "zh" else "1. Agent execution") in prompt
+    assert ("① Agent 自主探索与试错" if lang == "zh" else "1. Independent exploration") in prompt
     assert ("② 人类反馈" if lang == "zh" else "2. Human feedback") in prompt
     for text in (prompt, merge):
         for term in (
@@ -197,7 +203,7 @@ def test_adoption_uses_the_original_proposal_across_windows(quote):
     ]
     carry = "定位入口失败 3 次：f1 文件、f2 模块、f3 路由配置。第一种 assistant id=m3 检查路由表。第二种 assistant id=m3 查看配置文件。"
     draft = {
-        "admission_basis": "type:trial｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:m5｜reason:路由表检查通过",
+        "admission_basis": "type:trial｜subproblem:找不到路由入口｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:m5｜reason:路由表检查通过",
         "kind": "experience",
         "origin": "adopted",
         "message_id": "m4",
@@ -237,10 +243,10 @@ def test_adoption_uses_the_original_proposal_across_windows(quote):
 @pytest.mark.parametrize(
     ("lang", "extract_rules", "merge_rules"),
     [
-        ("zh", ("识别对象和选择做法", "执行计划"), ("已有的验收标准", "回退方法")),
+        ("zh", ("多种做法分别说明选择条件", "无关测试"), ("已有的验收标准", "回退方法")),
         (
             "en",
-            ("identifying the object", "execution plan"),
+            ("when to choose each", "unrelated tests"),
             ("existing acceptance criteria", "fallback procedures"),
         ),
     ],
@@ -260,51 +266,55 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
         (
             "zh",
             (
-                "即使报错或失败表现不同，也归入同一子问题",
-                "至少 3 次可核实的有效失败",
-                "重复执行失败只计 1 次",
-                "只加上本窗口新增的有效失败次数",
-                "仅当可核实的部分仍满足准入条件时",
-                "apply_steps、validation、signal、status 必填",
-                "按执行顺序列出同一子问题每次有效失败的结果消息 ID",
-                "无需为这些记录填写 context",
-                "不受试错次数限制",
-                "单纯采纳不享受人类反馈豁免",
+                "失败原因、报错或方案不同",
+                "至少有 3 次实际执行失败",
+                "重跑、复现只计首次",
+                "逐次可核实的失败",
+                "不得填 null",
+                "仅描述待解决的故障",
+                "按执行顺序列出该子问题",
+                "仅累计前窗失败时",
+                "不受失败次数限制",
+                "仅明确采纳而无纠正",
                 "固定为 verified",
-                "可引用同一段结果原话",
+                "可用同一段结果原话",
+                "整体任务完成或其他子问题成功",
+                "不能用任务名称",
             ),
             "## 输出前核验",
-            "无法证明最终做法成功",
+            "无法证明满足任一路径",
         ),
         (
             "en",
             (
-                "even if different approaches produce different errors",
-                "at least 3 verifiable failed attempts",
-                "under unchanged conditions only once",
-                "add only new failures from this window",
-                "only if the verifiable part still meets",
-                "apply_steps, validation, signal and status are required",
-                "result message IDs for the same subproblem",
-                "do not require context for these records",
-                "The failure count threshold does not apply",
-                "Acceptance alone does not qualify",
+                "different causes, errors or approaches",
+                "at least 3 failed executions",
+                "unchanged approach and conditions",
+                "individually supported failures",
+                "never set it to null",
+                "Merely describing a fault",
+                "in execution order",
+                "only to count failures",
+                "no minimum failure count",
+                "adoption without correction",
                 "always verified",
-                "may quote the same result",
+                "may use the same result",
+                "overall task",
+                "task name",
             ),
             "## Checks before output",
-            "cannot establish that the final method succeeded",
+            "neither path is supported",
         ),
     ],
     ids=["zh", "en"],
 )
-def test_experience_requires_and_rechecks_significant_benefit(lang, rules, checks, discard):
+def test_experience_requires_and_rechecks_admission(lang, rules, checks, discard):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     instructions, _, review = system.partition(checks)
     for rule in (*rules, "window.carry"):
         assert rule in instructions
     assert "2,000" not in system
-    assert discard in review and '{"drafts":[]}' in review
+    assert discard in review and '{"drafts":[]}' in instructions
 
 
 def test_feedback_and_execution_can_support_a_later_verification():
@@ -351,38 +361,29 @@ def test_feedback_and_execution_can_support_a_later_verification():
 
 
 @pytest.mark.parametrize(
-    ("lang", "decision", "timeline", "boundary", "feedback", "exclusion", "checks", "discard"),
+    ("lang", "decision", "timeline", "exclusion"),
     [
         (
             "zh",
             "包括适用范围、例外以及后续变更、撤销或恢复",
             "成员或 Agent 明确报告、可以核对的项目进展",
-            "先判断信息属于哪类记忆，再判断其复用价值",
-            "② 人类反馈",
-            "团队决策（decision）或任务进展（timeline）的，一律不得抽取为经验",
-            "## 输出前核验",
-            "复述任务要求、团队决策（decision）或任务进展（timeline），就删除该草稿",
+            "决策、规范、约定及其变更和任务进展、执行结果本身不得抽为经验",
         ),
         (
             "en",
             "scope, exceptions and subsequent changes, withdrawals or reinstatements",
             "verifiable project progress explicitly reported by a member or the Agent",
-            "Identify the memory type before assessing reuse value",
-            "2. Human feedback",
-            "never extract a team decision (decision) or task progress (timeline) as an experience",
-            "## Checks before output",
-            "Discard it if it merely restates task requirements, a team decision (decision) or task progress (timeline)",
+            "Do not extract decisions, standards, conventions or their changes, progress or execution results themselves",
         ),
     ],
-    ids=["zh", "en"],
 )
 def test_experience_prompt_distinguishes_team_rules_and_progress(
-    lang, decision, timeline, boundary, feedback, exclusion, checks, discard
+    lang, decision, timeline, exclusion
 ):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
-    assert decision in system
-    assert timeline in system
-    feedback_rule = system.index(feedback, system.index(boundary))
-    assert system.index("- experience") < system.index(boundary) < feedback_rule
-    assert feedback_rule < system.index(exclusion) < system.index(checks)
-    assert discard in system.split(checks)[1]
+    assert decision in system and timeline in system
+    assert (
+        system.index("- experience")
+        < system.index(exclusion)
+        < system.index("admission_basis（" if lang == "zh" else "- admission_basis (")
+    )

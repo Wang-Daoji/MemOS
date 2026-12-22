@@ -97,7 +97,7 @@ def _lane_hub():
 
     def write(scope, _prompt, inputs):
         if scope == "episode.summary" or scope.startswith("episode.extract."):
-            message = inputs["episode"][0]
+            message = inputs["episode"][-1]
             text = message["content"]
             draft = {"message_id": message["id"], "quote": text, "content": text}
             drafts = (
@@ -105,11 +105,11 @@ def _lane_hub():
                 if text.startswith("Pool size")
                 else [{**draft, "kind": "timeline"},
                       {**draft, "kind": "experience",
-                       "admission_basis": (f"type:feedback｜feedback_id:{message['id']}｜"
+                       "admission_basis": (f"type:feedback｜feedback_id:{inputs['episode'][0]['id']}｜"
                                            f"action_id:{message['id']}｜success_id:{message['id']}｜"
                                            "reason:Pool tuning confirmed"),
                        "card": {"task": "pool", "problem": text, "apply_steps": text,
-                                "validation": text, "signal": "user", "status": "verified"}}]
+                                "validation": text, "signal": "test", "status": "verified"}}]
             )  # fmt: skip
             return extract_reply(
                 scope, {"episode_summary": "connection pool sizing " + text, "drafts": drafts}
@@ -169,8 +169,20 @@ def _two_attached(add_store, project_db, hub, first, second):
     _add(acceptance, "t0", "Pool size is 8 connections.", conversation="seed")
     drain(project_db, steps)
     assert _runtime(add_store, project_db, hub, formation_count=1).form_space("s")["ran"]
-    ids = [_add(acceptance, "t1", first, conversation="a"),
-           _add(acceptance, "t2", second, conversation="b")]  # fmt: skip
+    ids = []
+    for task, text, chat in (("t1", first, "a"), ("t2", second, "b")):
+        if text.startswith("Pool size"):
+            ids.append(_add(acceptance, task, text, conversation=chat))
+        else:
+            ids.append(
+                _add(
+                    acceptance,
+                    task,
+                    "The pool settings still cause timeouts. Adjust them and retest.",
+                    conversation=chat,
+                    reply=text,
+                )
+            )
     drain(project_db, steps[:3])
     assert [add_store.load_episode(eid)["stage"] for eid in ids] == [4, 4]
     (topic,) = add_store.read_topics("s")

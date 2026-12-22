@@ -749,6 +749,7 @@ def _witness_validations(
     messages: list[dict],
     judge: Any | None = None,
     *,
+    success_ids: dict[str, str],
     truncated: dict[str, list[str]] | None = None,
 ) -> None:
     """Check each result in its own source. Only unmatched claims go to the judge."""
@@ -762,46 +763,50 @@ def _witness_validations(
     ]
     if not checks:
         return
-    # Neither a tool invocation nor the Agent's self-authored note is an execution result.
-    sources = []
-    clipped_sources = []
+    selected = set(success_ids.values())
+    # Each draft is bound to one result, even when multiple messages quote the same text.
+    sources: dict[str, tuple[str, list[tuple[str, str]]]] = {}
     for row in messages:
         mid = str(row["message_id"])
+        if mid not in selected:
+            continue
         body = _EXPERIENCE_NOTE.sub(" ", row.get("content") or "")
         fields = [("/content", body)]
         fields.extend((item["source_path"], item["text"]) for item in _attachment_inputs(row))
-        for path, text in fields:
-            if text.strip():
-                sources.append((mid, row["role"], text))
-                if truncated and path in truncated.get(mid, ()):
-                    clipped_sources.append((row["role"], text))
-    normalized = [" ".join(text.split()) for _, _, text in sources]
+        sources[mid] = (row["role"], [(path, text) for path, text in fields if text.strip()])
+
+    pending_sources: dict[str, list[tuple[str, str, str]]] = {}
     for draft in checks:
+        key = draft["draft_id"]
         card = draft["card"]
+        mid = success_ids.get(key)
+        card["validation_witnessed"] = False
+        if not mid or mid not in sources:
+            continue
+        role, fields = sources[mid]
+        if not fields:
+            continue
         quote = card["validation"]
         needle = " ".join(quote.split())
-        roles = [
-            role for (_, role, _), text in zip(sources, normalized, strict=True) if needle in text
-        ]
-        if not roles and OMISSION in quote:
-            roles = [role for role, text in clipped_sources for _ in omitted_spans(text, quote)]
-            if len(roles) != 1:
-                roles = []
-        if roles:
-            card["validation_witnessed"] = card.get("signal") != "user" or any(
-                role in _ROLE_MEMBER for role in roles
+        matched = any(needle in " ".join(text.split()) for _, text in fields)
+        if not matched and OMISSION in quote:
+            matched = (
+                sum(
+                    len(omitted_spans(text, quote))
+                    for path, text in fields
+                    if path in (truncated or {}).get(mid, ())
+                )
+                == 1
             )
-        elif card.get("signal") == "user":
-            # A paraphrase is not an explicit member confirmation.
-            card["validation_witnessed"] = False
-        else:
-            pending[draft["draft_id"]] = card
+        if matched:
+            card["validation_witnessed"] = card.get("signal") != "user" or role in _ROLE_MEMBER
+        elif card.get("signal") != "user":
+            pending[key] = card
+            pending_sources[mid] = [(mid, role, text) for _, text in fields]
     if pending and judge is not None:
-        answers = soft.validation_witnessed_many(judge, pending, sources)
-    else:
-        answers = {}
-    for key, card in pending.items():
-        card["validation_witnessed"] = answers.get(key, False)
+        answers = soft.validation_witnessed_many(judge, pending, pending_sources, success_ids)
+        for key, card in pending.items():
+            card["validation_witnessed"] = answers.get(key, False)
 
 
 def _member_anchored(item: dict, row: dict, member: dict) -> tuple[dict, dict]:
@@ -845,27 +850,43 @@ def _member_anchored(item: dict, row: dict, member: dict) -> tuple[dict, dict]:
     return anchored, member
 
 
-def _admission_error(basis: Any, by_id: dict[str, dict]) -> str | None:
-    """Check the model's admission record against this Episode before rebuilding the draft."""
+def _admission_fields(basis: Any) -> dict[str, str]:
+    """Parse the single-line record without interpreting its free-text fields."""
     if not isinstance(basis, str) or "\n" in basis or "\r" in basis:
-        return "admission_invalid_format"
+        return {}
     fields = {}
     for part in basis.split("｜"):
         key, _, value = part.partition(":")
         if key in fields or not value.strip():
-            return "admission_invalid_format"
+            return {}
         fields[key] = value.strip()
+    return fields
 
+
+def _admission_error(
+    fields: dict[str, str],
+    by_id: dict[str, dict],
+    positions: dict[str, int],
+    window_ids: set[str],
+    item: dict,
+    previous: dict[str, dict],
+) -> str | None:
+    """Check structural evidence only. The writer decides what failed and why."""
+    if not fields:
+        return "admission_invalid_format"
     path = fields.get("type")
     if path == "trial":
-        required = ("type", "failure_count", "failure_ids", "success_id", "reason")
+        required = ("type", "subproblem", "failure_count", "failure_ids", "success_id", "reason")
     elif path == "feedback":
         required = ("type", "feedback_id", "action_id", "success_id", "reason")
     else:
         return "admission_invalid_type"
     if tuple(fields) != required:
         return "admission_invalid_format"
-    if fields["success_id"] not in by_id:
+    if item["message_id"] not in window_ids:
+        return "admission_message_not_in_window"
+    success = fields["success_id"]
+    if success not in window_ids:
         return "admission_invalid_success_id"
 
     if path == "trial":
@@ -877,12 +898,32 @@ def _admission_error(basis: Any, by_id: dict[str, dict]) -> str | None:
             return "admission_insufficient_failures"
         if len(set(ids)) != len(ids) or any(mid not in by_id for mid in ids):
             return "admission_invalid_failure_ids"
+        calls = set()
+        last = -1
+        for mid in ids:
+            if not last < positions[mid] < positions[success]:
+                return "admission_invalid_failure_order"
+            last = positions[mid]
+            row = by_id[mid]
+            if not (row.get("content") or "").strip() and not _attachment_inputs(row):
+                return "admission_empty_failure_result"
+            if row["role"] == "tool" and (call := row.get("tool_call_id")):
+                if call in calls:
+                    return "admission_repeated_tool_call"
+                calls.add(call)
     else:
-        member = by_id.get(fields["feedback_id"])
-        if not member or member["role"] not in _ROLE_MEMBER:
+        feedback, action = fields["feedback_id"], fields["action_id"]
+        if feedback not in by_id or by_id[feedback]["role"] not in _ROLE_MEMBER:
             return "admission_invalid_feedback_id"
-        if fields["action_id"] not in by_id:
+        if action not in by_id or by_id[action]["role"] not in _ROLE_AGENT:
             return "admission_invalid_action_id"
+        if not positions[feedback] < positions[action] <= positions[success]:
+            return "admission_invalid_feedback_order"
+        earlier = {feedback, action} - window_ids
+        if earlier:
+            refs = _context_refs(item.get("context"), previous)
+            if not earlier.issubset(ref["message_id"] for ref in refs):
+                return "admission_missing_context"
     return None
 
 
@@ -898,6 +939,8 @@ def _verify_drafts(
     judge: Any | None = None,
     truncations: dict[str, list[str]] | None = None,
     window_ids: set[str] | None = None,
+    experience_positions: dict[str, int] | None = None,
+    success_ids: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     by_id = {str(row["message_id"]): row for row in messages}
     witnesses = message_witnesses(messages)
@@ -921,12 +964,16 @@ def _verify_drafts(
             # Each kind is asked for on its own: another type's draft is not this call's.
             _note(notes, item, "kind_mismatch")
             continue
-        if item.get("kind") == "experience" and (
-            reason := _admission_error(item.get("admission_basis"), by_id)
-        ):
-            _note(notes, item, reason)
-            continue
         mid = item["message_id"]
+        if item.get("kind") == "experience":
+            assert window_ids is not None and experience_positions is not None
+            fields = _admission_fields(item.get("admission_basis"))
+            reason = _admission_error(
+                fields, by_id, experience_positions, window_ids, item, prior_to.get(mid, {})
+            )
+            if reason:
+                _note(notes, item, reason)
+                continue
         row = by_id.get(mid)
         if row is None:
             _note(notes, item, "message_not_in_episode")
@@ -966,6 +1013,9 @@ def _verify_drafts(
             clipped=item.get("source_path", "/content") in (truncations or {}).get(mid, ()),
         )
         if draft:
+            if draft["kind"] == "experience":
+                assert success_ids is not None
+                success_ids[draft["draft_id"]] = fields["success_id"]
             if ev.active() and draft["kind"] == "experience":
                 ev.record(
                     "S2",

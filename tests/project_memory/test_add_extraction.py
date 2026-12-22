@@ -368,7 +368,7 @@ def test_extraction_prompt_keeps_stated_reasons_and_guides_timeline_and_experien
     prompt = decision_instructions
     assert ("stated rationale in content") in prompt
     assert "withdrawn" in prompt
-    assert "保留可执行的判断、排查顺序、有效做法和有助于避免重复试错的失败教训" in prompt
+    assert "检查条件、步骤和验收标准能否指导下次执行" in prompt
 
 
 def _restated_decision(context):
@@ -1393,7 +1393,7 @@ def test_a_read_only_observation_is_not_a_timeline():
     assert [note["reason"] for note in result["draft_notes"]] == ["not_a_state_change"]
 
 
-_TRIAL = "type:trial｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:run｜reason:修复后测试通过"
+_TRIAL = "type:trial｜subproblem:导出超时｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:run｜reason:修复后测试通过"
 _FEEDBACK = "type:feedback｜feedback_id:ask｜action_id:fix｜success_id:run｜reason:调整后通过测试"
 
 
@@ -1448,6 +1448,14 @@ def _trial_rows():
         {},
         "",
         "type:trial",
+        _TRIAL.replace("subproblem:导出超时｜", ""),
+        _TRIAL.replace("导出超时", " "),
+        _TRIAL.replace("type:trial｜subproblem:导出超时", "subproblem:导出超时｜type:trial"),
+        _TRIAL.replace("f1,f2,f3", "f2,f1,f3"),
+        _TRIAL.replace("success_id:run", "success_id:f3"),
+        _TRIAL.replace("success_id:run", "success_id:f2"),
+        _FEEDBACK.replace("action_id:fix", "action_id:f1"),
+        _FEEDBACK.replace("success_id:run", "success_id:f1"),
         _TRIAL.replace("trial", "other"),
         _TRIAL.replace("｜", "|"),
         _TRIAL.replace("reason:", "type:"),
@@ -1767,8 +1775,8 @@ def test_gate_includes_original_source_when_why_is_absent():
     assert item["quote"] == output["drafts"][0]["quote"]
     assert len(gate[1]) == 1
     question = next(iter(gate[1].values()))["question"]
-    assert "明显不符" in question and "无需重新证明执行成功" in question
-    assert "无法判断时答 unsure" in question
+    assert "信号错误" in question and "不重判准入或重算失败次数" in question
+    assert "无法判断卡片是否可复用时，答 unsure" in question
 
 
 @pytest.mark.parametrize("role", ["tool", "assistant", "user"])
@@ -1776,6 +1784,9 @@ def test_user_confirmation_requires_member_source(role):
     output = _experience_output()
     output["drafts"][0]["card"].update(
         signal="user", validation="我确认修复有效", status="verified"
+    )
+    output["drafts"][0]["admission_basis"] = _FEEDBACK.replace(
+        "success_id:run", "success_id:confirmation"
     )
     messages = [*_experience_rows(), row("confirmation", role, "我确认修复有效")]
     hub = GateJudge(output, lambda *_: {})
@@ -1799,7 +1810,7 @@ def test_omission_match_requires_one_pair_in_a_single_clipped_field():
     assert not omitted_spans("a+b c?", "a+ …[省略]…")
 
 
-def test_validation_does_not_join_messages_or_guess_between_clipped_sources():
+def test_validation_does_not_join_messages_and_uses_only_selected_clipped_source():
     from memos.project_memory.extract.common import _witness_validations
 
     ms = [
@@ -1812,9 +1823,14 @@ def test_validation_does_not_join_messages_or_guess_between_clipped_sources():
         {"kind": "experience", "draft_id": str(i), "card": {"validation": s, "signal": "test"}}
         for i, s in enumerate(["left right", "start …[省略]… end", "start 1 end"])
     ]
-    _witness_validations(cards, ms, truncated={"a": ["/content"], "b": ["/content"]})
-    assert [d["card"]["validation_witnessed"] for d in cards] == [False, False, True]
-    _witness_validations(cards, ms, truncated={})
+    _witness_validations(
+        cards,
+        ms,
+        success_ids={"0": "l", "1": "b", "2": "a"},
+        truncated={"a": ["/content"], "b": ["/content"]},
+    )
+    assert [d["card"]["validation_witnessed"] for d in cards] == [False, True, True]
+    _witness_validations(cards, ms, success_ids={"0": "l", "1": "b", "2": "a"}, truncated={})
     assert not cards[1]["card"]["validation_witnessed"]
 
 
@@ -1844,7 +1860,9 @@ def test_validation_fallback_uses_late_evidence_and_one_shared_budget():
         calls.append((scope, state, questions))
         return {k: Answer(k, "yes") for k in questions}
 
-    _witness_validations(cards, messages, judge)
+    _witness_validations(
+        cards, messages, judge, success_ids={"0": "one", "1": "one", "2": "head", "3": "two"}
+    )
     (call,) = calls
     assert call[0] == "episode.experience.validation"
     assert set(call[2]) == {"witnessed:1", "witnessed:2", "witnessed:3"}
@@ -1853,6 +1871,10 @@ def test_validation_fallback_uses_late_evidence_and_one_shared_budget():
     text = " ".join(s["text"] for s in snippets)
     assert left in text and right in text and "early context" in text
     assert text.count(right) == 1
+    for snippet in snippets:
+        assert len(snippet["draft_ids"]) == 1
+        if "1" in snippet["draft_ids"]:
+            assert right not in snippet["text"] and "early context" not in snippet["text"]
     assert "check pool" in str(call)
     assert all(d["card"]["validation_witnessed"] for d in cards)
 
@@ -2031,3 +2053,130 @@ def test_experience_budget_checkpoint_uses_actual_clipped_sources(length, budget
     assert not resume.calls
     assert restored["drafts"] == result["drafts"]
     assert restored["dropped_drafts"] == result["dropped_drafts"]
+
+
+@pytest.mark.parametrize("case", ["empty", "call", "same_call", "same_output", "attachment"])
+def test_trial_counts_executions_not_similar_text(case):
+    output = _experience_output()
+    output["drafts"][0]["admission_basis"] = _TRIAL
+    rows = _trial_rows()
+    for i in range(1, 4):
+        rows[i].update(tool_call_id=str(i), content="timeout")
+    if case == "empty":
+        rows[2]["content"] = " "
+    elif case == "call":
+        rows[2].update(
+            role="assistant", content="", tool_calls=[{"id": "t", "function": {"name": "test"}}]
+        )
+    elif case == "same_call":
+        rows[2]["tool_call_id"] = "1"
+    elif case == "attachment":
+        rows[2].update(content="", attachments=[{"status": "done", "text": "timeout"}])
+    hub = Writer(output)
+    result = extract_episode(hub, {"id": "e"}, rows, entry_types={"experience"})
+    assert bool(result["drafts"]) == (case in {"same_output", "attachment"})
+    assert len(hub.inputs("episode.extract.experience")) == 1
+
+
+@pytest.mark.parametrize("signal", ["user", "test"])
+def test_success_id_cannot_borrow_a_validation_from_another_message(signal):
+    output = _experience_output()
+    output["drafts"][0]["card"]["signal"] = signal
+    rows = _experience_rows()
+    rows[0]["content"] += " 12 passed in 0.8s"
+    if signal == "test":
+        rows[-1]["content"] = "still failing"
+    hub = GateJudge(output, lambda *_: {})
+    result = extract_episode(hub, {"id": "e"}, rows, entry_types={"experience"})
+    assert not result["drafts"]
+    reviews = [state for scope, state, _ in hub.asked if scope == "episode.experience.validation"]
+    assert len(reviews) == (signal == "test")
+    if reviews:
+        assert "still failing" in str(reviews) and "12 passed" not in str(reviews)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["feedback", "action", "mismatch", "old_success", "old_quote", None]
+)
+def test_feedback_across_late_uploaded_turns_requires_each_context(invalid):
+    ask, fix, run = _experience_rows()
+    ask.update(turn_id="early")
+    fix.update(turn_id="early")
+    run.update(turn_id="late", chat_time="2026-11-19T09:10:00+08:00")
+    later = row(
+        "continue", "user", "继续验证" + "x" * 640, turn_id="late", chat_time=run["chat_time"]
+    )
+    output = _experience_output()
+    d = output["drafts"][0]
+    refs = [{"message_id": m["message_id"], "quote": m["content"]} for m in (ask, fix)]
+    d.update(message_id="run", quote=run["content"], context=refs)
+    if invalid == "feedback":
+        refs.pop(0)
+    elif invalid == "action":
+        refs.pop()
+    elif invalid == "mismatch":
+        refs[1]["quote"] = "错误引文"
+    elif invalid == "old_success":
+        d["admission_basis"] = _FEEDBACK.replace("success_id:run", "success_id:fix")
+        d["card"]["validation"] = fix["content"]
+    elif invalid == "old_quote":
+        d.update(message_id="fix", quote=fix["content"])
+    hub = Writer({"episode_summary": "导出超时", "drafts": [], "carry": str(refs)}, output)
+    out = extract_episode(
+        hub, {"id": "e"}, [later, run, ask, fix], entry_types={"experience"}, input_budget=250
+    )
+    assert out["windows_done"] == 2
+    assert len(hub.inputs("episode.extract.experience")) == 2
+    if invalid:
+        assert not out["drafts"] and out["draft_notes"][0]["reason"].startswith("admission_")
+    else:
+        assert [ref["message_id"] for ref in out["drafts"][0]["context_refs"]] == ["ask", "fix"]
+
+
+def test_success_binding_survives_partial_and_complete_window_resume():
+    states = []
+    messages = _experience_rows()
+    result = extract_episode(
+        Writer(_experience_output()),
+        {"id": "e"},
+        messages,
+        entry_types={"experience"},
+        on_window=states.append,
+    )
+    (draft,) = result["drafts"]
+    assert "success_id" not in json.dumps(result)
+    for state in (next(s for s in states if s["window"]["drafts"]), states[-1]):
+        assert state["experience_success_ids"] == {draft["draft_id"]: "run"}
+        resumed = extract_episode(
+            Writer(_experience_output()),
+            {"id": "e"},
+            messages,
+            entry_types={"experience"},
+            checkpoint=json.loads(json.dumps(state)),
+        )
+        assert resumed["drafts"] == result["drafts"]
+
+
+def test_late_trial_counts_earlier_failures_without_context_and_uses_success_attachment():
+    ask, first, second, third, fix, run = _trial_rows()
+    first["content"] += "x" * 600
+    later = row("next", "user", "继续复验")
+    for message in (later, third, fix, run):
+        message.update(turn_id="next", chat_time="2026-11-19T09:10:00+08:00")
+    run.update(content="", attachments=[{"status": "done", "text": "12 passed in 0.8s"}])
+    output = _experience_output()
+    output["drafts"][0]["admission_basis"] = _TRIAL
+    writer = Writer(
+        {"episode_summary": "导出超时", "carry": "f1 重启、f2 调整队列仍超时", "drafts": []}, output
+    )
+    result = extract_episode(
+        writer,
+        {"id": "e"},
+        [later, third, fix, run, ask, first, second],
+        entry_types={"experience"},
+        input_budget=285,
+    )
+    assert result["windows_done"] == 2
+    (draft,) = result["drafts"]
+    assert draft["context_refs"] == []
+    assert draft["card"]["validation_witnessed"] is True

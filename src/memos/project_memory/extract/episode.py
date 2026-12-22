@@ -550,6 +550,14 @@ def extract_episode(
         "judge": getattr(hub, "judge", None),
     }
 
+    # Experience evidence must follow the same Turn order as the writer, including late uploads.
+    success_ids = dict(saved.get("experience_success_ids") or {})
+    if experience.KIND in enabled:
+        ordered_ids = [row["id"] for window in windows for row in window]
+        experience_positions = {mid: i for i, mid in enumerate(ordered_ids)}
+        messages_by_id = {str(m["message_id"]): m for m in messages}
+        ordered_messages = [messages_by_id[mid] for mid in ordered_ids]
+
     def state() -> dict[str, Any]:
         return {
             **(
@@ -564,6 +572,7 @@ def extract_episode(
             "draft_notes": jsonable(notes),
             "input_truncations": list(truncations),
             "experience_truncations": experience_cuts.copy(),
+            "experience_success_ids": success_ids.copy(),
             "dropped_drafts": dropped,
         }
 
@@ -662,10 +671,19 @@ def extract_episode(
                 jobs.append((task.key, task.kind, inputs, lane))
 
             futures: dict[Any, str] = {}
+            window_success_ids: dict[str, str] = {}
             for key, kind, inputs, evidence in jobs:
                 if key in finished:
                     continue
                 if kind == experience.KIND:
+                    evidence = {
+                        **evidence,
+                        "messages": ordered_messages,
+                        "previous_messages": [],
+                        "experience_positions": experience_positions,
+                        "window_ids": {row["id"] for row in window},
+                        "success_ids": window_success_ids,
+                    }
                     experience_window, cuts = _experience_window(
                         window, originals, experience_extra_budget
                     )
@@ -715,6 +733,8 @@ def extract_episode(
                     )
                     continue
                 kind_drafts, kind_notes, kind_dropped = outcome
+                if key == experience.KIND:
+                    success_ids.update(window_success_ids)
                 window_drafts.extend(kind_drafts)
                 window_notes.extend(kind_notes)
                 window_dropped += kind_dropped
@@ -798,7 +818,13 @@ def extract_episode(
             dropped,
             dropped + len(drafts),
         )
-    _witness_validations(drafts, messages, getattr(hub, "judge", None), truncated=experience_cuts)
+    _witness_validations(
+        drafts,
+        messages,
+        getattr(hub, "judge", None),
+        success_ids=success_ids,
+        truncated=experience_cuts,
+    )
     eligible = []
     for draft in drafts:
         if draft["kind"] == "experience" and (reason := _experience_rejection(draft["card"])):

@@ -67,11 +67,12 @@ def _reply(scope, inputs, *, with_experience=False, attach_topic=None):
             }
         ]
         if with_experience:
+            result = inputs["episode"][-1]["id"]
             drafts.append(
                 {
                     "admission_basis": (
-                        f"type:feedback｜feedback_id:{message['id']}｜action_id:{message['id']}｜"
-                        f"success_id:{message['id']}｜reason:Pool tests passed"
+                        f"type:feedback｜feedback_id:{message['id']}｜action_id:{result}｜"
+                        f"success_id:{result}｜reason:Pool tests passed"
                     ),
                     "kind": "experience",
                     "message_id": message["id"],
@@ -264,14 +265,16 @@ def test_e2e_assignment_and_experience_merge_prompt_injection(add_store, project
     _add(
         acceptance,
         "t1",
-        "Pool size is 8 connections. Pool tests passed after tuning the limit.",
+        "Pool size is 8 connections. The limit is too low. Tune it and retest.",
+        reply="I tuned the pool limit. Pool tests passed after tuning the limit.",
         conversation="a",
     )
     drain(project_db, steps)
     _add(
         acceptance,
         "t2",
-        "Keep the pool at 8 per worker. Pool tests passed after tuning the limit.",
+        "Keep the pool at 8 per worker. The limit is too low. Tune it and retest.",
+        reply="I tuned the pool limit. Pool tests passed after tuning the limit.",
         conversation="b",
     )
     drain(project_db, steps)
@@ -282,7 +285,8 @@ def test_e2e_assignment_and_experience_merge_prompt_injection(add_store, project
     _add(
         acceptance,
         "t3",
-        "We raised the limit to 16. Pool tests passed after tuning the limit.",
+        "We raised the limit to 16. The limit is too low. Tune it and retest.",
+        reply="I tuned the pool limit. Pool tests passed after tuning the limit.",
         conversation="c",
     )
     drain(project_db, steps)

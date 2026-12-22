@@ -1525,6 +1525,23 @@ def test_admission_keeps_qualifying_siblings_without_retry():
     assert len(writer.inputs("episode.extract.experience")) == 1
 
 
+@pytest.mark.parametrize("non_tool", ["ask", "fix"])
+def test_trial_rejects_non_tool_failure_even_with_three_tool_results(non_tool):
+    output = _experience_output()
+    draft = output["drafts"][0]
+    ids = "ask,f1,f2,f3" if non_tool == "ask" else "f1,f2,f3,fix"
+    mixed = _TRIAL.replace("count:3", "count:4").replace("f1,f2,f3", ids)
+    output["drafts"] = [
+        {**draft, "admission_basis": mixed},
+        {**draft, "admission_basis": _TRIAL},
+    ]
+    writer = Writer(output)
+    result = extract_episode(writer, {"id": "e"}, _trial_rows(), entry_types={"experience"})
+    assert len(result["drafts"]) == result["dropped_drafts"] == 1
+    assert result["draft_notes"][0]["reason"] == "admission_invalid_failure_role"
+    assert len(writer.inputs("episode.extract.experience")) == 1
+
+
 def test_admission_failure_is_excluded_from_other_retry_feedback():
     output = _experience_output()
     draft = output["drafts"][0]
@@ -2157,26 +2174,39 @@ def test_success_binding_survives_partial_and_complete_window_resume():
         assert resumed["drafts"] == result["drafts"]
 
 
-def test_late_trial_counts_earlier_failures_without_context_and_uses_success_attachment():
+@pytest.mark.parametrize("include_report", [False, True])
+def test_late_trial_counts_earlier_failures_without_context_and_uses_success_attachment(
+    include_report,
+):
     ask, first, second, third, fix, run = _trial_rows()
+    report = row("report", "assistant", "调整队列后仍超时")
     first["content"] += "x" * 600
     later = row("next", "user", "继续复验")
     for message in (later, third, fix, run):
         message.update(turn_id="next", chat_time="2026-11-19T09:10:00+08:00")
     run.update(content="", attachments=[{"status": "done", "text": "12 passed in 0.8s"}])
     output = _experience_output()
-    output["drafts"][0]["admission_basis"] = _TRIAL
-    writer = Writer(
-        {"episode_summary": "导出超时", "carry": "f1 重启、f2 调整队列仍超时", "drafts": []}, output
-    )
+    basis = _TRIAL
+    carry = "role=tool f1 重启、f2 调整队列仍超时"
+    if include_report:
+        basis = basis.replace("count:3", "count:4").replace("f2,f3", "f2,report,f3")
+        carry += "，report 转述超时"
+    output["drafts"][0]["admission_basis"] = basis
+    writer = Writer({"episode_summary": "导出超时", "carry": carry, "drafts": []}, output)
     result = extract_episode(
         writer,
         {"id": "e"},
-        [later, third, fix, run, ask, first, second],
+        [later, third, fix, run, ask, first, second, report],
         entry_types={"experience"},
         input_budget=285,
     )
     assert result["windows_done"] == 2
+    assert len(writer.inputs("episode.extract.experience")) == 2
+    if include_report:
+        assert not result["drafts"]
+        assert result["dropped_drafts"] == 1
+        assert result["draft_notes"][0]["reason"] == "admission_invalid_failure_role"
+        return
     (draft,) = result["drafts"]
     assert draft["context_refs"] == []
     assert draft["card"]["validation_witnessed"] is True

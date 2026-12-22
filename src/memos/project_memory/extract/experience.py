@@ -14,9 +14,13 @@ _PROMPT = r"""[系统]
 子问题是完成用户任务时需要独立解决的具体障碍，有明确的解决目标和可判断的成功标准。先说清要解决什么、怎样才算解决，再核对每次尝试。
 ① Agent 自主探索与试错
 同一子问题至少有 3 次实际执行失败，随后验证成功。围绕同一直接目标、按同一成功标准连续尝试，即使失败原因、报错或方案不同，也可累计。不同目标的失败分开计数，即使属于同一任务、功能或文件。
-每次计入前核实做了什么、实际结果与预期有何差异。从第 2 次起，还须指出方案或执行条件的实质变化。未改变做法和条件的重跑、复现只计首次。一次执行报多个错仍只计一次。
-阅读、搜索、诊断、编辑等辅助操作不单独计数。实质性调整方案或执行条件后再次执行，结果仍未达预期，计 1 次失败。正常验证本身、符合预期的结果和最终成功不计。不能用调用次数、报错数或消息数代替失败次数。
-跨窗口时，仅合并 window.carry 中与本窗口子问题目标和成功标准一致、逐次可核实的失败。与本窗口新增失败按尝试和结果 ID 去重。
+每次失败都须有 role=tool 的结果消息为证。先明确本次操作的预期结果，再核对工具实际返回的内容。符合以下任一情形才计为失败。
+- 执行异常。执行方案时发生异常、中断或超时，导致本次操作未能完成。
+- 结果错误。执行已结束，但输出或实际状态与预期不符。
+- 验证失败。测试、构建或验收结果明确表明本次方案未达到该子问题的成功标准。
+从第 2 次起，只有方案或执行条件发生实质变化，且再次执行或验证仍失败，才另计 1 次。未改变做法和条件的重跑、复现只计首次。一次执行报多个错仍只计一次。
+阅读、搜索、诊断、编辑等辅助操作不单独计数。符合预期的报错、首次成功和后续通过的复验均不计。不能仅凭报错关键词或退出码判定失败，也不能用调用次数、报错数或消息数代替失败次数。无法确认失败时不计。
+跨窗口时，仅合并 window.carry 中与本窗口子问题目标和成功标准一致、逐次可核实的失败。与本窗口新增失败按尝试和结果 ID 去重。前窗记录也须能确认对应的 tool 结果消息 ID 和具体失败表现，仅有累计次数或 Agent 转述时不计。
 ② 人类反馈与纠正
 成员针对已有做法或执行结果明确指出哪里错了，或提出具体改法。Agent 据此调整并验证成功，才可按人类反馈抽取，不受失败次数限制。
 首条消息也按此标准判断。仅描述待解决的故障、要求修复、新增需求、更改规格、给出验收标准或认可方案，均不算纠正。
@@ -65,7 +69,7 @@ prior、previous_summary 和 running_summary 仅帮助理解指代。跨窗口�
   ① 自主试错
   type:trial｜subproblem:<具体障碍及解决目标>｜failure_count:<有效失败总次数>｜failure_ids:<失败结果消息ID列表>｜success_id:<该子问题的成功结果消息ID>｜reason:<简短准入说明>
   subproblem 用一句话写明具体障碍和可验证的解决目标，再据此统计失败次数。不能用任务名称、“完成功能”或“让测试通过”等笼统目标代替具体障碍。
-  failure_ids 按执行顺序列出该子问题每次有效失败的结果消息原始 ID，用半角逗号分隔，不填工具调用 ID 或仅发起调用的消息 ID。failure_count 为去重后 ID 数量，填十进制整数，至少为 3。
+  failure_ids 按执行顺序列出该子问题每次有效失败对应的 tool 消息 id（即 message_id），用半角逗号分隔。不得填写 tool_call_id、发起调用的消息 ID 或 Agent 转述结果的消息 ID。failure_count 为去重后 ID 数量，填十进制整数，至少为 3。
   reason 按 ID 顺序简述该子问题下每次尝试的做法与失败表现，从第 2 次起点明改动，最后写有效做法和验证结果。不能逐次举证的尝试不计。
   ② 人类反馈
   type:feedback｜feedback_id:<成员纠正消息ID>｜action_id:<实际调整消息ID>｜success_id:<被纠正的子问题的成功结果消息ID>｜reason:<简短准入说明>
@@ -110,10 +114,10 @@ card 仅使用下列 9 个字段。不要写入系统维护的 confidence、vers
 ### JSON 输出示例
 示例展示字段层级。可选字段按实际依据填写，不照搬示例内容或 ID。
 反例｜同一任务有 3 次失败，其中只有 2 次属于该子问题，不抽取
-成员仅要求核验批量导入。要检出总数不变时的漏导与重复导入，m3 核对总数、m7 核对编号集合均漏检。m11 是导出报告失败，另计。m15 证明逐编号比对次数已检出差错。该子问题仅失败 2 次，即使任务最终完成也不抽取。
+m3、m7、m11、m15 均为 tool 返回的结果。成员仅要求核验批量导入。要检出总数不变时的漏导与重复导入，m3 核对总数、m7 核对编号集合均漏检。m11 是导出报告失败，另计。m15 证明逐编号比对次数已检出差错。该子问题仅失败 2 次，即使任务最终完成也不抽取。若 m15 之后复验也通过，仍不能把 m15 当作第 3 次失败。
 {"drafts":[]}
 正例｜同一子问题失败 3 次后验证成功，抽取
-m1 说明编号允许重复，仅要求核验。m3、m7、m11 分别核对总数、不同编号的数量、总数与编号集合，均漏报 A 少 1 条、B 多 1 条。m14 说明原因和改法，附笔记 n1 和代码锚点 a1。m15 报告逐编号比对已检出这两处差错。即使报告尚未导出，该子问题也已解决。
+m1 说明编号允许重复，仅要求核验。m3、m7、m11 均为 tool 返回的结果。三次分别核对总数、不同编号的数量、总数与编号集合，工具均报告无差异，实际却是 A 少 1 条、B 多 1 条。m14 说明原因和改法，附笔记 n1 和代码锚点 a1。m15 的工具结果显示逐编号比对已检出这两处差错。即使报告尚未导出，该子问题也已解决。
 {"drafts": [{
   "admission_basis": "type:trial｜subproblem:总条数不变时仍须检出漏导和重复导入｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:①核对总数漏检。②改比不同编号的数量仍漏检。③联合核对总数与编号集合仍漏检。逐编号比对出现次数后，回归测试检出 A 少 1 条、B 多 1 条。",
   "kind": "experience",
@@ -140,7 +144,7 @@ m1 说明编号允许重复，仅要求核验。m3、m7、m11 分别核对总数
   }
 }]}
 ## 输出前核验
-- 准入。核实各次失败和最终成功是否针对同一子问题。人类反馈须核实纠正、调整和验证是否对应。无法证明满足任一路径时删除该草稿。
+- 准入。核实各次失败和最终成功是否针对同一子问题。自主试错时，逐项核对 failure_ids 与 reason。剔除无效 ID 后，同步更新 failure_count、failure_ids 和 reason，确保每次失败与说明一一对应。有效失败不足 3 次时，不得按自主试错抽取。人类反馈须核实纠正、调整和验证是否对应。无法证明满足任一路径时删除该草稿。
 - 证据。核对 message_id、source_path、quote、context 和 success_id。content 的关键取值须见于 quote、context 或同轮后续 Agent 回复。核实 why、validation、signal 与实际做法一致。
 - 复用。检查条件、步骤和验收标准能否指导下次执行。删除无法照做的草稿，合并重复项。不输出核验过程。
 按 validation_errors 修正退回项。仅输出 JSON，不加解释或代码围栏。
@@ -156,9 +160,13 @@ Check admission for each specific subproblem before drafting. The source must sh
 A subproblem is a concrete obstacle that must be solved independently during the user's task. Identify the immediate goal and an observable criterion for success before checking attempts.
 1. Independent exploration and trial and error by the Agent
 Require at least 3 failed executions for the same subproblem, followed by verified success. Count successive attempts with the same immediate goal and success criterion even with different causes, errors or approaches. Count different goals separately even within one task, feature or file.
-For each failure, verify what was tried and how the result fell short. From the second failure on, identify a material change in the approach or execution conditions. Count reruns or reproductions with an unchanged approach and conditions only once. Multiple errors from one execution count once.
-Reading, searching, diagnosis and editing do not count separately. Count another failure when a materially revised solution or changed conditions are tried and the result still falls short. Exclude routine verification itself, expected results and the final success. Never substitute counts of calls, errors or messages for failures.
-Across windows, include only individually supported failures from window.carry with the same goal and success criterion. Combine them with new failures in this window, deduplicating by attempt and result ID.
+Each failure must be supported by a role=tool result message. Compare the expected outcome of the operation with the actual tool result. Count a failure only in one of these cases.
+- Execution failure. An exception, interruption or timeout prevents the operation from completing.
+- Incorrect result. The operation completes, but the output or resulting state differs from what was expected.
+- Failed verification. A test, build or acceptance check clearly shows that the solution falls short of the subproblem's success criterion.
+Count a subsequent failure only if the approach or execution conditions changed materially and execution or verification still fails. Count reruns or reproductions with an unchanged approach and conditions only once. Multiple errors from one execution count once.
+Reading, searching, diagnosis and editing do not count separately. Exclude expected errors, the first success and subsequent successful checks. Do not infer failure from error keywords or exit codes alone or substitute counts of calls, errors or messages for failures. Exclude any failure you cannot confirm.
+Across windows, include only individually supported failures from window.carry with the same goal and success criterion. Combine them with new failures in this window, deduplicating by attempt and result ID. Each earlier record must identify the tool result message ID and the specific failure. A cumulative count or an Agent's account alone is insufficient.
 2. Human feedback and correction
 A member identifies a specific error in a previous approach or result, or proposes a concrete improvement to it. If the Agent adjusts accordingly and verifies success, there is no minimum failure count.
 Apply the same standard to the first message. Merely describing a fault, requesting a fix, adding requirements, changing specifications, setting acceptance criteria or endorsing a proposal does not constitute a correction.
@@ -206,7 +214,7 @@ Each draft requires admission_basis, kind, message_id, quote, content and card.
   1. Independent trial
   type:trial｜subproblem:<specific obstacle and goal>｜failure_count:<qualifying failure count>｜failure_ids:<failure result message IDs>｜success_id:<success message ID for this subproblem>｜reason:<brief admission evidence>
   In subproblem, state the specific obstacle and verifiable goal in one sentence before counting failures. A task name or broad objective such as "finish the feature" or "make the tests pass" is insufficient.
-  In failure_ids list the original result message IDs for this subproblem's qualifying failures in execution order, separated by ASCII commas. Exclude tool call IDs and IDs of messages that only initiate calls. Set failure_count to the distinct ID count as a decimal integer of at least 3.
+  In failure_ids list the tool message id (message_id) for each qualifying failure of this subproblem in execution order, separated by ASCII commas. Exclude tool_call_id values, IDs of messages initiating calls and IDs of Agent messages restating results. Set failure_count to the distinct ID count as a decimal integer of at least 3.
   In reason briefly describe each approach and observed failure in ID order, specifying what changed from the second attempt on. Finish with the effective method and verification result. Exclude attempts without individual evidence.
   2. Human feedback
   type:feedback｜feedback_id:<member correction message ID>｜action_id:<actual adjustment message ID>｜success_id:<success message ID for the corrected subproblem>｜reason:<brief admission evidence>
@@ -251,10 +259,10 @@ Use only the following nine fields. Omit system-managed confidence and version a
 ### JSON output examples
 These examples show the field hierarchy. Use optional fields only when supported. Never copy example content or IDs.
 Negative example | 3 failures in one task, only 2 for this subproblem
-The member only requested an import check. With the total unchanged, counting records (m3) and checking the set of IDs (m7) both missed omissions and duplicates. At m11 report export failed, a separate problem. m15 shows per-ID occurrence counts caught the discrepancy. Only 2 failures qualify, even if the overall task succeeded.
+m3, m7, m11 and m15 are tool results. The member only requested an import check. With the total unchanged, counting records (m3) and checking the set of IDs (m7) both missed omissions and duplicates. At m11 report export failed, a separate problem. m15 shows per-ID occurrence counts caught the discrepancy. Only 2 failures qualify, even if the overall task succeeded. Even if a later check also passes, do not count m15 as a third failure.
 {"drafts":[]}
 Positive example | 3 failures on the same subproblem, then verified success
-m1 permits repeated IDs and only requests verification. m3 checked totals, m7 counted distinct IDs and m11 checked totals and the set of IDs together. All missed 1 fewer A and 1 extra B. m14 explains why and describes the change with note n1 and anchor a1. m15 reports that per-ID counts caught both errors. This subproblem is solved even if the report has yet to be exported.
+m1 permits repeated IDs and only requests verification. The tool results m3, m7 and m11 correspond to checking totals, counting distinct IDs and checking both totals and the set of IDs, respectively. All three reported no differences despite 1 fewer A and 1 extra B. m14 explains why and describes the change with note n1 and anchor a1. The tool result m15 shows that per-ID counts caught both errors. This subproblem is solved even if the report has yet to be exported.
 {"drafts": [{
   "admission_basis": "type:trial｜subproblem:Detect omissions and duplicates when the total count is unchanged｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:Totals missed the error. Counting distinct IDs also missed it. Checking both the total and the ID set still missed it. Comparing occurrence counts per ID detected 1 fewer A and 1 extra B in the regression test.",
   "kind": "experience",
@@ -281,7 +289,7 @@ m1 permits repeated IDs and only requests verification. m3 checked totals, m7 co
   }
 }]}
 ## Checks before output
-- Admission. Check that failures and success concern the same subproblem. For feedback match the correction, adjustment and verification. Discard the draft if neither path is supported.
+- Admission. Check that failures and success concern the same subproblem. For independent trials, check each entry in failure_ids against reason. Remove invalid IDs and update failure_count, failure_ids and reason together so each failure has a matching explanation. Fewer than 3 qualifying failures disqualify the trial path. For feedback match the correction, adjustment and verification. Discard the draft if neither path is supported.
 - Evidence. Check message_id, source_path, quote, context and success_id. Key values in content must occur in quote, context or a later Agent reply in the same Turn. Ensure why, validation and signal match what was done and verified.
 - Reuse. Check that conditions, steps and criteria guide future execution. Discard unusable drafts and consolidate duplicates. Do not output the review process.
 Correct returned items according to validation_errors. Return only JSON without explanations or code fences.

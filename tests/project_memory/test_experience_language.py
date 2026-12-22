@@ -89,6 +89,12 @@ def test_one_language_before_windows_and_retries():
     detect.assert_called_once()
 
 
+def test_summary_carries_tool_result_ids_for_failures():
+    carry = summary.prompt({}).split("## carry", 1)[1]
+    assert "role=tool" in carry and "original tool message id (message_id)" in carry
+    assert "Do not substitute a tool_call_id" in carry
+
+
 def test_experience_template_contract():
     for lang in ("en", "zh"):
         prompt = experience.prompt({"experience_limit": "123"}, lang)
@@ -113,6 +119,8 @@ def test_experience_template_contract():
         assert ("导出报告失败" if lang == "zh" else "report export failed") in system[
             negative:start
         ]
+        assert "m15" in system[negative:start] and "tool" in system[negative:start]
+        assert ("不能把 m15" if lang == "zh" else "do not count m15") in system[negative:start]
         assert draft["card"]["validation"] and draft["card"]["validation"] != draft["quote"]
         assert draft["card"]["signal"] == "test" and draft["card"]["status"] == "verified"
         assert ("出现次数" if lang == "zh" else "occurrences") in draft["card"]["apply_steps"]
@@ -273,6 +281,8 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
                 "不得填 null",
                 "仅描述待解决的故障",
                 "按执行顺序列出该子问题",
+                "再次执行或验证仍失败",
+                "不能仅凭报错关键词或退出码",
                 "仅累计前窗失败时",
                 "不受失败次数限制",
                 "仅明确采纳而无纠正",
@@ -294,6 +304,8 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
                 "never set it to null",
                 "Merely describing a fault",
                 "in execution order",
+                "execution or verification still fails",
+                "error keywords or exit codes alone",
                 "only to count failures",
                 "no minimum failure count",
                 "adoption without correction",
@@ -311,8 +323,9 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
 def test_experience_requires_and_rechecks_admission(lang, rules, checks, discard):
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     instructions, _, review = system.partition(checks)
-    for rule in (*rules, "window.carry"):
+    for rule in (*rules, "window.carry", "role=tool", "tool_call_id"):
         assert rule in instructions
+    assert all(field in review for field in ("failure_count", "failure_ids", "reason"))
     assert "2,000" not in system
     assert discard in review and '{"drafts":[]}' in instructions
 

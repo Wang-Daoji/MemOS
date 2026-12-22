@@ -905,9 +905,11 @@ def _admission_error(
                 return "admission_invalid_failure_order"
             last = positions[mid]
             row = by_id[mid]
+            if row["role"] != "tool":
+                return "admission_invalid_failure_role"
             if not (row.get("content") or "").strip() and not _attachment_inputs(row):
                 return "admission_empty_failure_result"
-            if row["role"] == "tool" and (call := row.get("tool_call_id")):
+            if call := row.get("tool_call_id"):
                 if call in calls:
                     return "admission_repeated_tool_call"
                 calls.add(call)

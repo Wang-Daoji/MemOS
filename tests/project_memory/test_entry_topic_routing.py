@@ -148,6 +148,10 @@ def test_postgres_entry_membership_after_worker_restart(
                     "drafts": [
                         {"kind": "decision", "message_id": mid, "quote": rule, "content": rule},
                         {
+                            "admission_basis": (
+                                f"type:feedback｜feedback_id:{mid}｜action_id:{mid}｜"
+                                f"success_id:{mid}｜reason:Batch reads fixed the timeout"
+                            ),
                             "kind": "experience",
                             "message_id": mid,
                             "quote": lesson,

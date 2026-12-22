@@ -105,6 +105,9 @@ def _lane_hub():
                 if text.startswith("Pool size")
                 else [{**draft, "kind": "timeline"},
                       {**draft, "kind": "experience",
+                       "admission_basis": (f"type:feedback｜feedback_id:{message['id']}｜"
+                                           f"action_id:{message['id']}｜success_id:{message['id']}｜"
+                                           "reason:Pool tuning confirmed"),
                        "card": {"task": "pool", "problem": text, "apply_steps": text,
                                 "validation": text, "signal": "user", "status": "verified"}}]
             )  # fmt: skip

@@ -97,6 +97,7 @@ def test_without_experience_only_summary_retains_note_text():
 
 def _experience(**extra):
     return {
+        "admission_basis": "type:feedback｜feedback_id:ask｜action_id:reply｜success_id:out｜reason:调整连接池后测试通过",
         "kind": "experience",
         "content": "池大小 8 才不超时",
         "message_id": "reply",

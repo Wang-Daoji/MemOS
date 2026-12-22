@@ -16,10 +16,10 @@ _PROMPT = (
 ## 经验抽取的最高优先级规则
 经验必须能在同类任务中复用。原文须能证明 Agent 已实际采用该做法，并成功解决了对应的任务或子任务。始终未解决的问题、未经验证的方案和单独的失败尝试不抽取。
 假设未来的 Agent 已经理解任务，具备正常的专业能力，掌握通用知识、常规操作和工具的基本用法。
-按经验来源判断是否符合以下条件。
+先逐个子问题核对准入依据，再写草稿。以下两条准入路径至少满足一条。最终成功、做法正确或值得复用，都不能替代准入条件。
 ① Agent 自主探索与试错
 “同一问题”指 Agent 在执行用户任务时遇到的同一个具体子问题。为解决同一个障碍、达到同一个直接目标而尝试不同方案时，即使报错或失败表现不同，也归入同一子问题。即使属于同一用户任务、同一功能或同一文件，独立子问题的试错次数也不得合并。
-- 在找到有效做法前，Agent 实际试错超过 8 次，并最终成功解决问题。
+- 在找到有效做法前，同一子问题须有至少 3 次可核实的有效失败，随后成功解决。有效失败不足 3 次且没有符合②的成员纠正时，跳过该问题，不生成草稿。
 试错是指 Agent 针对同一问题，实际尝试某种解决方案，但执行结果未达到预期，因而需要调整方案并重新尝试的过程。
 实际执行解决方案并得到失败结果，计为 1 次试错。方案和执行条件均未实质改变时，重复执行失败只计 1 次，即使每次返回的消息 ID 不同。调整方案或执行条件后再次执行仍失败，才另计 1 次。代码阅读、信息搜索、原因分析、方案修改等辅助操作不单独计数。最终成功的尝试不计入试错次数。
   同一问题跨窗口时，沿用 window.carry 中有逐次依据的失败记录，只加上本窗口新增的有效失败次数。跨窗口重复提及同一次失败，或在相同条件下重跑同一方案，均不重复计数。
@@ -27,7 +27,7 @@ _PROMPT = (
 成员明确指出错误、纠正执行方式或提供改进方法，Agent 据此调整做法并取得成功。不受试错次数限制。仅提出任务要求、给出验收标准或认可已有方案，不算纠正或改进。
 不得通过假设极端情况、虚构未来风险或夸大收益使经验符合条件。
 宁缺毋滥。误抽一条低价值经验的代价高于漏抽一条有价值的经验。
-用中文撰写 admission_basis、content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
+用中文撰写 admission_basis 中的 reason、content 及卡片的 task、problem、apply_conditions、failed_attempt、why 和 apply_steps。quote、context 中的原话、validation 及其他逐字摘录不得翻译。命令、参数、路径和标识符遵守原有保真及脱敏规则。
 """
     + BACKGROUND.replace(
         """- decision：成员确定下来、团队要照着做的做法；
@@ -72,11 +72,16 @@ prior、previous_summary 和 running_summary 只帮助理解指代。结合 carr
 没有内容的可选字段可以省略或填 null。字段另有填写条件或指定取值时，按该字段的规则处理。
 每条草稿中，admission_basis、kind、message_id、quote、content 和 card 必填。除 card 外的 12 个顶层字段按下列规则填写。
 ### 草稿字段
-先完成准入判断，再生成经验草稿。若 admission_basis 无法证明满足任一准入条件，则不得生成该草稿。不得输出包含未达标、应当放弃抽取或类似结论的经验草稿。
-- admission_basis（必填，字符串）：每条草稿先写此字段，用一行写明「准入类型｜事实依据｜成功结果」。从下列两项中选一项，标出输入中可核对的关键消息 ID。
-  试错次数｜针对同一问题，按执行顺序列出每次计入的失败表现及对应结果的消息 ID，从第二次起简述方案或执行条件的变化，最后统计失败总次数。相同方案在相同条件下反复失败，仅列首次失败。无法提供对应失败依据的尝试不计数。跨窗口时分列 carry 中已有的失败次数和本窗口新增的失败次数。
-  人类反馈｜写明成员纠正了什么，Agent 据此如何调整。
-  成功结果写明最终做法通过了什么验证。只写可核对的事实，不展开分析过程。此字段仅供评测日志核查，不替代 quote、context 或 card.validation。
+- admission_basis（必填，单行字符串）：每条草稿的第一个字段。按准入路径选用以下一种格式，尖括号内替换为实际值，不保留尖括号。
+  ① 自主试错
+  type:trial｜failure_count:<有效失败总次数>｜failure_ids:<失败结果消息ID列表>｜success_id:<成功结果消息ID>｜reason:<简短准入说明>
+  按执行顺序列出同一子问题每次有效失败的结果消息 ID，用半角逗号 , 分隔。相同条件下重跑同一方案只列首次失败。跨窗口时合并 carry 中有逐次依据的原始 ID 和本窗口新增的 ID，去重后再计数。
+  failure_count 填有效失败总次数，用十进制整数表示，须至少为 3 且等于 failure_ids 中不同 ID 的数量。不得把成功结果、辅助操作或其他子问题的消息计入。reason 简述解决了什么问题、最终做法通过了什么验证。
+  ② 人类反馈
+  type:feedback｜feedback_id:<成员纠正消息ID>｜action_id:<实际调整消息ID>｜success_id:<成功结果消息ID>｜reason:<简短准入说明>
+  feedback_id 指向成员的具体纠正，action_id 指向 Agent 据此实际调整做法的记录。reason 简述纠正、调整及验证结果。不得将任务要求、验收标准或单纯认可当作纠正。
+  两种格式均固定为上述五段，每个键出现一次。键名和 type 取值保持英文原样。段间用全角 ｜ 分隔，键与值用半角 : 连接。各段均须有值，值中不得含全角 ｜ 或换行。reason 放在最后，只写可核对的事实，不展开分析过程。
+  消息 ID 须来自本窗口或按上述跨窗口规则可用的 carry 原始记录。success_id 必须指向本窗口中提供 card.validation 原话的成功结果消息。此字段用于程序准入校验和评测日志核查，不替代 quote、context 或 card.validation。
 - kind（必填）：固定为 "experience"。
 - message_id（必填）：quote 所在消息的 id，必须出现在本次输入的 episode 里。
 - quote（必填）：从 message_id 对应的消息中逐字复制一段连续原话，不改写、不拼接、不省略、不翻译。尽量选取同时包含原因的原文。
@@ -122,16 +127,20 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
   成功前的失败可写入 failed_attempt 字段，不作为新草稿的状态。
   「…[省略]…」是输入被截断的标记，不是证据。
 ### JSON 输出示例
-为展示完整的字段层级和取值类型，以下示例列出了所有可选字段。实际抽取时，只填写有原文依据且满足填写条件的字段。禁止为补齐示例结构而编造内容，或照搬示例中的编号和取值。
-示例属于②人类反馈与纠正。成员在 m2 指出原检查漏掉了错误，并提出改法。Agent 采纳后，在 m3 报告了复验结果。
+为展示完整的字段层级和取值类型，以下正例列出了所有可选字段。实际抽取时，只填写有原文依据且满足填写条件的字段。禁止为补齐示例结构而编造内容，或照搬示例中的编号和取值。
+反例｜失败 2 次后成功，不抽取
+成员只要求检查批量导入是否漏导或重复导入，未纠正做法。Agent 先核对总条数，再核对编号集合，两次都漏掉了差错。第 3 次改为逐个编号比对出现次数，回归测试通过。成功的这一次不计入失败次数，只有 2 次有效失败。本段无其他符合条件的经验。
+{"drafts":[]}
+正例｜失败 3 次后成功，抽取
+同样的任务，成员仍未纠正做法。Agent 先核对总条数（m3），再比较不同编号的数量（m7），随后同时核对总条数和编号集合（m11）。三种方案都没发现 A 少 1 条、B 多 1 条的差错，共 3 次有效失败。第 4 次改为逐个编号比对出现次数。m14 中 Agent 说明误判原因和实际改法，m15 报告回归测试通过。
 {"drafts": [{
-  "admission_basis": "人类反馈｜m2 成员指出只核对总数和编号集合会漏错，Agent 改为逐个编号比对出现次数｜m3 回归测试通过，检出 A 少 1 条、B 多 1 条。",
+  "admission_basis": "type:trial｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:批量导入核验漏报差错，改为逐个编号比对出现次数后通过回归测试。",
   "kind": "experience",
-  "message_id": "m2",
-  "quote": "你只核对总条数和编号集合，把 A、A、B 导入成 A、B、B 也判成了通过。少了 1 条 A，多了 1 条 B，正好抵消了，两个编号也都还在。请逐个编号比对导入前后的出现次数，列出差额。",
+  "message_id": "m14",
+  "quote": "我只核对总条数和编号集合时，把 A、A、B 导入成 A、B、B 也判成了通过。少了 1 条 A，多了 1 条 B，正好抵消了，两个编号也都还在。我已改为逐个编号比对导入前后的出现次数，列出差额。",
   "source_path": "/content",
   "content": "核验允许编号重复的批量导入时，逐个编号比对导入前后的出现次数，避免漏导 1 条又重复导入 1 条时因总条数和编号集合相同而误判通过。",
-  "origin": "member",
+  "origin": "delegated",
   "context": [{"message_id": "m1", "quote": "同一个编号允许出现多次，请检查批量导入有没有漏导或重复导入。"}],
   "key_values": ["1 条"],
   "current_state_clues": ["少了 1 条 A，多了 1 条 B"],
@@ -153,7 +162,8 @@ card 仅使用以下 9 个字段，字段名固定。不要输出由系统维护
 - 逐条核对草稿的核心内容。即使写成了操作步骤或注意事项，只要本质上是在复述任务要求、团队决策（decision）或任务进展（timeline），就删除该草稿。
 - 核对 message_id、quote 和 source_path。若 message_id 不属于本 Episode，或核验后仍无法在对应消息中定位 quote，代码会丢弃整条草稿。
 - 检查 content 中的关键取值是否能在 quote、context 或同一轮后续 Agent 回复中找到依据。禁止凭常识补全。若取值缺乏依据且进一步核验仍未通过，代码会用 quote 替换整条 content。
-- 逐条对照原文复核 admission_basis。自主探索核对同一问题的实际试错次数。人类反馈核对成员的纠正、Agent 的调整和实际结果。核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
+- 对照原文复核 admission_basis。trial 逐项核对失败是否属于同一子问题、方案或执行条件是否实质变化、总数是否与去重后的失败结果 ID 数一致且至少为 3。feedback 核对成员纠正、实际调整和成功结果是否对应。两类均须核对 success_id 与 card.validation 的出处。无法核实准入依据时删除该草稿。
+- 核对 why 的原文依据及条件与步骤的对应关系，不输出检查清单。
 - 核对 validation、signal、status 与实际改动和复验结果是否一致。无法证明最终做法成功或未达到准入条件的草稿一律删除。合并重复草稿。没有符合条件的经验就返回 {"drafts":[]}。
 输入含 validation_errors 时，按反馈重写被退回的草稿。
 只输出 JSON，不要在 JSON 外另作解释，不要用 markdown 代码块包裹。
@@ -169,10 +179,10 @@ Extract experience drafts worth retaining long term from the episode in this win
 ## Highest-priority rules for extracting experiences
 An experience must be reusable on similar tasks. The source must establish that the Agent actually used the method and successfully solved the corresponding task or subtask. Exclude unresolved problems, unverified proposals and standalone failed attempts.
 Assume the next Agent understands the task, has ordinary professional competence and knows common practices and basic tool usage.
-Apply the criteria for the source of the experience.
+Check each subproblem against the admission criteria before drafting. At least one of the following two paths must qualify. Success, correctness or reuse value alone cannot replace these criteria.
 1. Independent exploration and trial and error by the Agent
 The same problem means a specific subproblem encountered while carrying out the user's task. Group attempts that address the same obstacle and seek the same immediate outcome, even if different approaches produce different errors. Never combine counts for independent subproblems just because they share a task, feature or file.
-- The Agent made more than 8 failed attempts before finding a working method and ultimately solved the problem.
+- The same subproblem must have at least 3 verifiable failed attempts before the working method is found, followed by a successful resolution. With fewer than 3 qualifying failures and no member correction that meets (2), skip the subproblem without drafting.
 Trial and error means the Agent actually tried a solution to the same problem, the result fell short of expectations, and the Agent needed to adjust the approach and try again.
 Count one failed attempt when the Agent executes a solution and the result shows it failed. Count repeated failures of the same solution under unchanged conditions only once, even if the results have different message IDs. Count another failure only after a material change to the solution or its execution conditions. Reading code, searching for information, analyzing the cause and editing a solution do not count separately. Exclude the final successful attempt.
   For the same problem across windows, retain individually supported failure records from window.carry and add only new failures from this window. Do not count repeated references to the same failure or reruns of the same solution under the same conditions across windows.
@@ -180,7 +190,7 @@ Count one failed attempt when the Agent executes a solution and the result shows
 A member explicitly identified a mistake, corrected the execution method or provided an improvement, and the Agent changed its approach accordingly and succeeded. The failure count threshold does not apply. Merely stating requirements, giving acceptance criteria or endorsing an existing proposal does not constitute a correction or improvement.
 Do not assume extreme conditions, invent future risks or exaggerate savings or benefits to qualify an experience.
 Favor quality over quantity. Extracting a low-value experience is more costly than missing a valuable one.
-Write admission_basis, content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
+Write the reason in admission_basis, content and the card's task, problem, apply_conditions, failed_attempt, why and apply_steps in English. Never translate quote, quotes in context, validation or any other verbatim excerpts. Preserve commands, parameters, paths and identifiers under the fidelity and redaction rules.
 ## Background
 Project memory records facts shared by a team working on a code project. Each Add extracts three types of entries from the conversation:
 - decision: a standing project rule or agreement explicitly established or adopted by a member for the team, including its scope, exceptions and subsequent changes, withdrawals or reinstatements.
@@ -236,11 +246,16 @@ Return a JSON object with a drafts array. Each draft contains common fields and 
 Optional fields without content may be omitted or null. Follow any field-specific conditions or required values.
 Every draft requires admission_basis, kind, message_id, quote, content and card. Follow these rules for the 12 top-level fields alongside card.
 ### Draft fields
-Decide whether the experience qualifies before drafting it. If admission_basis cannot establish either admission criterion, do not generate the draft. Never output a draft whose admission basis says it falls short, should be discarded or otherwise does not qualify.
-- admission_basis (required string): write this field first in each draft. Use one line in the form "Admission type | Factual basis | Successful outcome". Choose one of the two types below and cite key message IDs that can be checked against the input.
-  Failed attempts | For the same problem, list the observed failure and result message ID for each counted failure in execution order. Starting with the second attempt, briefly describe what changed in the solution or execution conditions. Give the total failure count. For repeated failures of the same solution under identical conditions, list only the first. Exclude attempts without supporting evidence of failure. Across windows, report the previous count from carry and the new failures in this window separately.
-  Human feedback | State what the member corrected and how the Agent adjusted its approach in response.
-  For the successful outcome, state which check the final method passed. Give only verifiable facts without elaborating on your reasoning. This field is for evaluation log review only and does not replace quote, context or card.validation.
+- admission_basis (required single-line string): the first field in each draft. Use one of the following formats for the qualifying path. Replace placeholders with actual values, removing the angle brackets.
+  1. Independent trial and error
+  type:trial｜failure_count:<total qualifying failures>｜failure_ids:<failure result message IDs>｜success_id:<success result message ID>｜reason:<brief admission statement>
+  List the result message IDs for the same subproblem in execution order, one per qualifying failure, separated by ASCII commas. For repeats of the same solution under unchanged conditions, list only the first failure. Across windows, combine the original IDs of individually documented failures in carry with new IDs from this window and remove duplicates before counting.
+  failure_count is the total number of qualifying failures as a decimal integer. It must be at least 3 and equal the number of distinct IDs in failure_ids. Exclude successes, supporting operations and other subproblems. In reason, briefly state the problem solved and which check the final method passed.
+  2. Human feedback
+  type:feedback｜feedback_id:<member correction message ID>｜action_id:<actual adjustment message ID>｜success_id:<success result message ID>｜reason:<brief admission statement>
+  feedback_id identifies the member's specific correction. action_id identifies the Agent's actual adjustment in response. In reason, briefly describe the correction, adjustment and verification result. Task requirements, acceptance criteria and simple approval are not corrections.
+  Both formats require exactly the five segments shown, each key once. Keep keys and type values in English as written. Separate segments with the full-width ｜ and each key and value with an ASCII colon (:). All values must be nonempty and contain neither ｜ nor line breaks. Put reason last. Give verifiable facts only, without elaborating on your reasoning.
+  Use only message IDs from this window or original records in carry permitted by the cross-window rules above. success_id must identify the successful result message in this window that supplies the verbatim card.validation. This field is used for programmatic admission checks and evaluation log review. It does not replace quote, context or card.validation.
 - kind (required): always "experience".
 - message_id (required): the id of the message containing quote. It must appear in this input's episode.
 - quote (required): copy one continuous passage verbatim from that message. Never paraphrase, splice, omit or translate. Prefer a passage that also includes the reason.
@@ -286,16 +301,20 @@ Use only the nine fixed field names below. Omit system-managed fields such as co
   Record failures before success in failed_attempt, never as the status of a new draft.
   "…[省略]…" marks truncated input and is not evidence.
 ### JSON output example
-All optional fields are shown to illustrate nesting and types. In actual drafts include only supported fields whose conditions are met. Never invent details to complete this structure or copy the example's ids and values.
-This example illustrates human feedback and correction (2). In m2 a member identified a missed error and suggested a fix. The Agent adopted it and reported the retest result in m3.
+The positive example includes all optional fields to illustrate nesting and types. In actual drafts include only supported fields whose conditions are met. Never invent details to complete this structure or copy the example's IDs and values.
+Negative example | Success after 2 failures. Do not extract.
+A member asked only to check for missing or duplicated records in a bulk import and did not correct the method. The Agent checked the total count and then the set of IDs. Both missed the error. Comparing occurrence counts per ID on the third attempt passed the regression test. The successful attempt does not count, leaving only 2 qualifying failures. Nothing else qualifies.
+{"drafts":[]}
+Positive example | Success after 3 failures. Extract.
+For the same task, again without a member correction, the Agent checked the total count (m3), then the number of distinct IDs (m7), then both the total count and the set of IDs (m11). All three methods missed 1 fewer A and 1 extra B, giving 3 qualifying failures. On the fourth attempt the Agent compared occurrence counts per ID. In m14 the Agent explains the false positive and the actual change. Message m15 reports a passing regression test.
 {"drafts": [{
-  "admission_basis": "Human feedback | In m2 the member pointed out that checking only the total count and set of IDs misses errors. The Agent switched to comparing occurrence counts per ID. | In m3 the regression test passed, detecting 1 fewer A and 1 extra B.",
+  "admission_basis": "type:trial｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:Comparing occurrence counts per ID caught the missed import discrepancy and passed the regression test.",
   "kind": "experience",
-  "message_id": "m2",
-  "quote": "You checked only the total count and set of IDs, so importing A, A, B as A, B, B passed. There was 1 fewer A and 1 extra B, leaving the count and set unchanged. Compare the number of occurrences of each ID before and after import and list the differences.",
+  "message_id": "m14",
+  "quote": "When I checked only the total count and the set of IDs, importing A, A, B as A, B, B passed. There was 1 fewer A and 1 extra B, leaving the count and set unchanged. I switched to comparing the number of occurrences of each ID before and after import and listing the differences.",
   "source_path": "/content",
   "content": "When validating a bulk import that allows repeated IDs, compare the number of occurrences of each ID before and after import so that 1 omission and 1 duplicate cannot pass unnoticed when the total count and the set of IDs are unchanged.",
-  "origin": "member",
+  "origin": "delegated",
   "context": [{"message_id": "m1", "quote": "An ID can occur multiple times. Please check the bulk import for missing or duplicated records."}],
   "key_values": ["1"],
   "current_state_clues": ["1 fewer A and 1 extra B"],
@@ -317,7 +336,8 @@ This example illustrates human feedback and correction (2). In m2 a member ident
 - Check the core content of each draft. Discard it if it merely restates task requirements, a team decision (decision) or task progress (timeline), even when phrased as operational steps or precautions.
 - Check message_id, quote and source_path. The code discards the entire draft if the message_id is outside this Episode or quote still cannot be located in the corresponding message after verification.
 - Check key values in content against quote, context or a later Agent reply in the same Turn. Never fill gaps from general knowledge. If unsupported values still fail verification, the code replaces all of content with quote.
-- Check admission_basis against the source for each draft. For independent exploration, verify the actual number of failed attempts for the same problem. For human feedback, check the member's correction, the Agent's adjustment and the actual outcome. Verify support for why and the mapping of conditions to steps. Do not output the checklist.
+- Check admission_basis against the source for each draft. For trial, verify that the failures concern the same subproblem, that the approach or execution conditions changed materially, and that the total matches the number of distinct failure result IDs and is at least 3. For feedback, check that the member's correction, the actual adjustment and the successful outcome correspond. For both paths, verify that success_id identifies the source of card.validation. Discard the draft if its admission basis cannot be verified.
+- Verify support for why and the mapping of conditions to steps. Do not output the checklist.
 - Check validation, signal and status against actual changes and retest results. Discard the draft if the evidence cannot establish that the final method succeeded or the draft does not meet the admission criteria. Merge duplicates. If nothing qualifies, return {"drafts":[]}.
 When validation_errors is present, rewrite the returned drafts according to the feedback.
 Return only JSON. Do not add explanations outside the JSON or wrap it in Markdown fences.

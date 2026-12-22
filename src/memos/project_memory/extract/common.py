@@ -845,6 +845,47 @@ def _member_anchored(item: dict, row: dict, member: dict) -> tuple[dict, dict]:
     return anchored, member
 
 
+def _admission_error(basis: Any, by_id: dict[str, dict]) -> str | None:
+    """Check the model's admission record against this Episode before rebuilding the draft."""
+    if not isinstance(basis, str) or "\n" in basis or "\r" in basis:
+        return "admission_invalid_format"
+    fields = {}
+    for part in basis.split("｜"):
+        key, _, value = part.partition(":")
+        if key in fields or not value.strip():
+            return "admission_invalid_format"
+        fields[key] = value.strip()
+
+    path = fields.get("type")
+    if path == "trial":
+        required = ("type", "failure_count", "failure_ids", "success_id", "reason")
+    elif path == "feedback":
+        required = ("type", "feedback_id", "action_id", "success_id", "reason")
+    else:
+        return "admission_invalid_type"
+    if tuple(fields) != required:
+        return "admission_invalid_format"
+    if fields["success_id"] not in by_id:
+        return "admission_invalid_success_id"
+
+    if path == "trial":
+        ids = [mid.strip() for mid in fields["failure_ids"].split(",")]
+        count = fields["failure_count"]
+        if not re.fullmatch(r"[0-9]+", count) or count.lstrip("0") != str(len(ids)):
+            return "admission_invalid_failure_count"
+        if len(ids) < 3:
+            return "admission_insufficient_failures"
+        if len(set(ids)) != len(ids) or any(mid not in by_id for mid in ids):
+            return "admission_invalid_failure_ids"
+    else:
+        member = by_id.get(fields["feedback_id"])
+        if not member or member["role"] not in _ROLE_MEMBER:
+            return "admission_invalid_feedback_id"
+        if fields["action_id"] not in by_id:
+            return "admission_invalid_action_id"
+    return None
+
+
 def _verify_drafts(
     raw_drafts: list,
     episode: dict,
@@ -879,6 +920,11 @@ def _verify_drafts(
         if item.get("kind") in _KINDS and item["kind"] not in kinds:
             # Each kind is asked for on its own: another type's draft is not this call's.
             _note(notes, item, "kind_mismatch")
+            continue
+        if item.get("kind") == "experience" and (
+            reason := _admission_error(item.get("admission_basis"), by_id)
+        ):
+            _note(notes, item, reason)
             continue
         mid = item["message_id"]
         row = by_id.get(mid)

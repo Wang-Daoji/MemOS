@@ -172,6 +172,7 @@ def _kind(
         model_inputs = {**model_inputs, "language_samples": samples}
     drafts: list[dict] = []
     notes: list[dict] = []
+    rejected: list[dict] = []
     dropped = 0
     failed = False
     schema_error = False
@@ -212,12 +213,22 @@ def _kind(
             if isinstance(item, dict) and item.get("kind") in _KINDS and item["kind"] != kind
         )
         dropped = len(raw) - foreign - len(drafts)
+        if kind == experience.KIND:
+            # Keep terminal drops in the audit even if another draft needs repair.
+            admission = [n for n in notes if n["reason"].startswith("admission_")]
+            if admission:
+                rejected.extend(admission)
+                notes = [n for n in notes if not n["reason"].startswith("admission_")]
+                dropped -= len(admission)
+                if not dropped:
+                    break
         if drafts or (not failed and not raw):
             break
         failed = True
     # A draft of another kind was never this lane's candidate, so it is not a dropped draft
     # of this lane either: keep the reason out of the Episode's notes.
-    return drafts, [note for note in notes if note["reason"] != "kind_mismatch"], dropped
+    notes = [note for note in notes if note["reason"] != "kind_mismatch"]
+    return drafts, rejected + notes, dropped + len(rejected)
 
 
 def _kind_task(

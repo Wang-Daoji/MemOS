@@ -98,6 +98,15 @@ def test_experience_template_contract():
         start = system.index('{"drafts": [{')
         example, _ = json.JSONDecoder().raw_decode(system[start:])
         draft = example["drafts"][0]
+        assert next(iter(draft)) == "admission_basis"
+        assert draft["admission_basis"].startswith(
+            "type:trial｜failure_count:3｜failure_ids:m3,m7,m11｜success_id:m15｜reason:"
+        )
+        assert "type:feedback｜feedback_id:" in system
+        assert (
+            '{"drafts":[]}'
+            in system[system.index("2 次后成功" if lang == "zh" else "2 failures") : start]
+        )
         assert draft["card"]["validation"] and draft["card"]["validation"] != draft["quote"]
         assert draft["card"]["signal"] == "test" and draft["card"]["status"] == "verified"
         assert ("出现次数" if lang == "zh" else "occurrences") in draft["card"]["apply_steps"]
@@ -178,13 +187,17 @@ def test_experience_prompts_focus_on_execution_and_feedback(lang):
 def test_adoption_uses_the_original_proposal_across_windows(quote):
     messages = [
         row("m1", "user", "请定位接口。", turn_id="a"),
-        row("m2", "tool", "x" * 280, turn_id="a"),
+        row("f1", "tool", "未找到入口文件。", turn_id="a"),
+        row("f2", "tool", "未找到对应模块。", turn_id="a"),
+        row("f3", "tool", "未找到路由配置。", turn_id="a"),
+        row("m2", "tool", "x" * 120, turn_id="a"),
         row("m3", "assistant", "第一种，检查路由表。第二种，查看配置文件。", turn_id="a"),
         row("m4", "user", "按第一个办。", turn_id="b"),
         row("m5", "assistant", "路由表检查通过。" + "y" * 240, turn_id="b"),
     ]
-    carry = "第一种 assistant id=m3 检查路由表。第二种 assistant id=m3 查看配置文件。"
+    carry = "定位入口失败 3 次：f1 文件、f2 模块、f3 路由配置。第一种 assistant id=m3 检查路由表。第二种 assistant id=m3 查看配置文件。"
     draft = {
+        "admission_basis": "type:trial｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:m5｜reason:路由表检查通过",
         "kind": "experience",
         "origin": "adopted",
         "message_id": "m4",
@@ -248,12 +261,12 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
             "zh",
             (
                 "即使报错或失败表现不同，也归入同一子问题",
-                "实际试错超过 8 次",
+                "至少 3 次可核实的有效失败",
                 "重复执行失败只计 1 次",
                 "只加上本窗口新增的有效失败次数",
                 "仅当可核实的部分仍满足准入条件时",
                 "apply_steps、validation、signal、status 必填",
-                "每次计入的失败表现及对应结果的消息 ID",
+                "按执行顺序列出同一子问题每次有效失败的结果消息 ID",
                 "无需为这些记录填写 context",
                 "不受试错次数限制",
                 "单纯采纳不享受人类反馈豁免",
@@ -267,12 +280,12 @@ def test_experience_rules_cover_branch_specific_evidence_and_merges(
             "en",
             (
                 "even if different approaches produce different errors",
-                "more than 8 failed attempts",
+                "at least 3 verifiable failed attempts",
                 "under unchanged conditions only once",
                 "add only new failures from this window",
                 "only if the verifiable part still meets",
                 "apply_steps, validation, signal and status are required",
-                "result message ID for each counted failure",
+                "result message IDs for the same subproblem",
                 "do not require context for these records",
                 "The failure count threshold does not apply",
                 "Acceptance alone does not qualify",
@@ -308,6 +321,7 @@ def test_feedback_and_execution_can_support_a_later_verification():
     ]
     carry = f"u {correction} a {action}"
     draft = {
+        "admission_basis": "type:feedback｜feedback_id:u｜action_id:a｜success_id:v｜reason:按编号核对通过回归测试",
         "kind": "experience",
         "message_id": "v",
         "quote": result,
@@ -368,6 +382,7 @@ def test_experience_prompt_distinguishes_team_rules_and_progress(
     system, _ = split_prompt(experience.prompt({"experience_limit": "400"}, lang))
     assert decision in system
     assert timeline in system
-    assert system.index("- experience") < system.index(boundary) < system.rindex(feedback)
-    assert system.rindex(feedback) < system.index(exclusion) < system.index(checks)
+    feedback_rule = system.index(feedback, system.index(boundary))
+    assert system.index("- experience") < system.index(boundary) < feedback_rule
+    assert feedback_rule < system.index(exclusion) < system.index(checks)
     assert discard in system.split(checks)[1]

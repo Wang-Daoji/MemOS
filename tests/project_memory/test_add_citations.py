@@ -99,6 +99,7 @@ def test_citations_map_to_observation_ids_and_unknown_ones_are_noted():
 
 def test_an_experience_cites_too_and_no_citations_is_an_empty_list():
     experience = {"kind": "experience", "content": "Pool 8 after timeouts.",
+                  "admission_basis": "type:feedback｜feedback_id:ask｜action_id:edit｜success_id:run｜reason:Pool tests passed",
                   "message_id": "edit", "quote": "Set POOL = 8.", "citations": ["a2"],
                   "card": {"task": "pool", "problem": "timeouts", "apply_steps": "Set POOL = 8.",
                            "validation": "Pool tests passed.", "signal": "test", "status": "verified"}}  # fmt: skip

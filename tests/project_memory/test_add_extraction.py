@@ -971,6 +971,7 @@ def _three_drafts():
                 "quote": "导出用 CSV",
             },
             {
+                "admission_basis": "type:feedback｜feedback_id:m1｜action_id:m2｜success_id:m2｜reason:导出测试通过",
                 "kind": "experience",
                 "content": "先跑测试再提交",
                 "message_id": "m2",
@@ -1392,11 +1393,16 @@ def test_a_read_only_observation_is_not_a_timeline():
     assert [note["reason"] for note in result["draft_notes"]] == ["not_a_state_change"]
 
 
+_TRIAL = "type:trial｜failure_count:3｜failure_ids:f1,f2,f3｜success_id:run｜reason:修复后测试通过"
+_FEEDBACK = "type:feedback｜feedback_id:ask｜action_id:fix｜success_id:run｜reason:调整后通过测试"
+
+
 def _experience_output():
     return {
         "episode_summary": "导出超时排查",
         "drafts": [
             {
+                "admission_basis": _FEEDBACK,
                 "kind": "experience",
                 "content": "导出超时先查连接池上限",
                 "message_id": "fix",
@@ -1421,6 +1427,114 @@ def _experience_rows():
         row("fix", "assistant", "连接池上限调到 16 后不再超时"),
         row("run", "tool", "pytest tests/export ... 12 passed in 0.8s"),
     ]
+
+
+def _trial_rows():
+    ask, fix, run = _experience_rows()
+    return [
+        ask,
+        row("f1", "tool", "重启后仍超时"),
+        row("f2", "tool", "调整队列后仍超时"),
+        row("f3", "tool", "改为分批后仍超时"),
+        fix,
+        run,
+    ]
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        None,
+        {},
+        "",
+        "type:trial",
+        _TRIAL.replace("trial", "other"),
+        _TRIAL.replace("｜", "|"),
+        _TRIAL.replace("reason:", "type:"),
+        _TRIAL.split("reason:")[0] + "reason:  ",
+        _TRIAL + "\nmore",
+        _TRIAL.replace("count:3", "count:2").replace(",f3", ""),
+        _TRIAL.replace("count:3", "count:3.0"),
+        _TRIAL.replace("count:3", "count:4"),
+        _TRIAL.replace("f2,f3", "f2,f2"),
+        _TRIAL.replace("f3", "previous"),
+        _TRIAL.replace("run", "previous"),
+        _FEEDBACK.replace("ask", "fix"),
+        _FEEDBACK.replace("ask", "previous"),
+        _FEEDBACK.replace("fix", "previous"),
+        _FEEDBACK.replace("run", "previous"),
+        _FEEDBACK.replace("action_id:fix｜", ""),
+    ],
+)
+def test_invalid_admission_is_filtered_without_retry(basis):
+    output = _experience_output()
+    draft = output["drafts"][0]
+    if basis is None:
+        draft.pop("admission_basis", None)
+    else:
+        draft["admission_basis"] = basis
+    writer = Writer(output)
+    result = extract_episode(
+        writer,
+        {"id": "e"},
+        _trial_rows(),
+        [row("previous", "user", "上一个 Episode")],
+        entry_types={"experience"},
+    )
+    assert not result["drafts"]
+    assert result["dropped_drafts"] == 1
+    assert result["draft_notes"][0]["reason"].startswith("admission_")
+    assert len(writer.inputs("episode.extract.experience")) == 1
+
+
+@pytest.mark.parametrize(
+    ("basis", "role"), [(_TRIAL, "user"), (_FEEDBACK, "user"), (_FEEDBACK, "member")]
+)
+def test_admission_evidence_is_checked_but_not_stored(basis, role):
+    output = _experience_output()
+    output["drafts"][0]["admission_basis"] = basis + ": OK"
+    messages = _trial_rows() if basis == _TRIAL else _experience_rows()
+    messages[0]["role"] = role
+    result = extract_episode(Writer(output), {"id": "e"}, messages, entry_types={"experience"})
+    (draft,) = result["drafts"]
+    assert "admission_basis" not in draft and "admission_basis" not in draft["card"]
+    assert result["dropped_drafts"] == 0
+
+
+def test_admission_keeps_qualifying_siblings_without_retry():
+    output = _experience_output()
+    draft = output["drafts"][0]
+    output["drafts"] = [
+        {**draft, "admission_basis": _TRIAL.replace("count:3", "count:2").replace(",f3", "")},
+        {**draft, "admission_basis": _TRIAL.replace("count:3", "count:4").replace("f3", "f3,f4")},
+    ]
+    messages = _trial_rows()
+    messages.insert(-2, row("f4", "tool", "延长等待时间后仍超时"))
+    writer = Writer(output)
+    result = extract_episode(writer, {"id": "e"}, messages, entry_types={"experience"})
+    assert len(result["drafts"]) == result["dropped_drafts"] == 1
+    assert result["draft_notes"][0]["reason"] == "admission_insufficient_failures"
+    assert len(writer.inputs("episode.extract.experience")) == 1
+
+
+def test_admission_failure_is_excluded_from_other_retry_feedback():
+    output = _experience_output()
+    draft = output["drafts"][0]
+    initial = {
+        **output,
+        "drafts": [
+            {**draft, "admission_basis": _FEEDBACK.replace("ask", "fix")},
+            {**draft, "quote": "不在原文里的引文"},
+        ],
+    }
+    writer = Writer(initial, output)
+    result = extract_episode(writer, {"id": "e"}, _experience_rows(), entry_types={"experience"})
+    _, retry = writer.inputs("episode.extract.experience")
+    assert retry["validation_errors"]["drafts"] == [
+        {"reason": "quote_not_found", "message_id": "fix"}
+    ]
+    assert len(result["drafts"]) == result["dropped_drafts"] == 1
+    assert result["draft_notes"][0]["reason"].startswith("admission_")
 
 
 @pytest.mark.parametrize(
@@ -1571,6 +1685,7 @@ def test_experience_why_and_failed_attempt_with_later_success_in_one_window(supp
         "validation": "导出测试通过",
     }
     raw = {
+        "admission_basis": "type:feedback｜feedback_id:ask｜action_id:fix｜success_id:test｜reason:分批导出通过测试",
         "kind": "experience",
         "content": "分批导出",
         "quote": quote,
@@ -1879,6 +1994,7 @@ def test_experience_budget_checkpoint_uses_actual_clipped_sources(length, budget
         row("tail", "assistant", "y" * 1000),
     ]
     item = output["drafts"][0]
+    item["admission_basis"] = _FEEDBACK.replace("success_id:run", "success_id:fix")
     item["quote"] = text if length == 200 else short
     item["card"]["validation"] = short
     states = []

@@ -125,6 +125,7 @@ _DRAFTS = {
         "quote": "Set the pool to 8 connections",
     },
     "experience": {
+        "admission_basis": "type:feedback｜feedback_id:ask｜action_id:reply｜success_id:run｜reason:Timeout tests passed",
         "kind": "experience",
         "content": "Pool size 8 after the timeout tests failed.",
         "message_id": "reply",

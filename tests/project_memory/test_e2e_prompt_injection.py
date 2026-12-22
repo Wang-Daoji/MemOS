@@ -69,6 +69,10 @@ def _reply(scope, inputs, *, with_experience=False, attach_topic=None):
         if with_experience:
             drafts.append(
                 {
+                    "admission_basis": (
+                        f"type:feedback｜feedback_id:{message['id']}｜action_id:{message['id']}｜"
+                        f"success_id:{message['id']}｜reason:Pool tests passed"
+                    ),
                     "kind": "experience",
                     "message_id": message["id"],
                     "quote": message["content"],

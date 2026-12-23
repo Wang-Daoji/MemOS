@@ -339,12 +339,21 @@ def _validate_timelines(drafts: list[dict], notes: list[dict]) -> list[dict]:
 
 
 def _experience_rejection(card: dict) -> str | None:
-    for field in ("task", "problem", "apply_steps", "validation"):
+    for field in ("task", "problem", "apply_steps"):
         value = card.get(field)
         if not isinstance(value, str) or not value.strip():
             return f"invalid_{field}"
+    if card.get("status") == "candidate":
+        if "validation" not in card or card["validation"] is not None:
+            return "invalid_validation"
+        if card.get("signal") != "none":
+            return "invalid_signal"
+        return None
     if card.get("status") != "verified":
         return "invalid_status"
+    validation = card.get("validation")
+    if not isinstance(validation, str) or not validation.strip():
+        return "invalid_validation"
     if card.get("signal") not in ("test", "build", "review", "user"):
         return "invalid_signal"
     if card.get("validation_witnessed") is not True:
@@ -363,6 +372,31 @@ def _record_experience_drop(draft: dict, reason: str, notes: list[dict]) -> None
             "content": draft.get("content"),
         }
     )
+
+
+def _prefer_verified_feedback(
+    drafts: list[dict], feedback_ids: dict[str, str], notes: list[dict]
+) -> list[dict]:
+    """Only a reviewed correction with the same method can supersede an earlier candidate."""
+    verified: dict[str, list[dict]] = {}
+    for draft in drafts:
+        if mid := feedback_ids.get(draft["draft_id"]):
+            verified.setdefault(mid, []).append(draft["card"])
+    if not verified:
+        return drafts
+    kept = []
+    fields = ("problem", "apply_conditions", "apply_steps")
+    for draft in drafts:
+        if draft["kind"] == experience.KIND and draft["card"]["status"] == "candidate":
+            mid = draft["source_refs"][0]["message_id"]
+            if any(
+                all(card.get(key) == draft["card"].get(key) for key in fields)
+                for card in verified.get(mid, ())
+            ):
+                _record_experience_drop(draft, "feedback_verified", notes)
+                continue
+        kept.append(draft)
+    return kept
 
 
 _CONFIRMATION = re.compile(
@@ -559,7 +593,10 @@ def extract_episode(
     }
 
     # Experience evidence must follow the same Turn order as the writer, including late uploads.
-    success_ids = dict(saved.get("experience_success_ids") or {})
+    bindings = {
+        name: dict(saved.get(f"experience_{name}") or {})
+        for name in ("success_ids", "reply_ids", "feedback_ids")
+    }
     if experience.KIND in enabled:
         ordered_ids = [row["id"] for window in windows for row in window]
         experience_positions = {mid: i for i, mid in enumerate(ordered_ids)}
@@ -587,7 +624,7 @@ def extract_episode(
             "draft_notes": jsonable(notes),
             "input_truncations": list(truncations),
             "experience_truncations": experience_cuts.copy(),
-            "experience_success_ids": success_ids.copy(),
+            **{f"experience_{name}": ids.copy() for name, ids in bindings.items()},
             "dropped_drafts": dropped,
         }
 
@@ -690,7 +727,7 @@ def extract_episode(
                 jobs.append((task.key, task.kind, inputs, lane))
 
             futures: dict[Any, str] = {}
-            window_success_ids: dict[str, str] = {}
+            window_bindings: dict[str, dict[str, str]] = {name: {} for name in bindings}
             for key, kind, inputs, evidence in jobs:
                 if key in finished:
                     continue
@@ -702,7 +739,7 @@ def extract_episode(
                         "judge": getattr(hub, "judge", None),
                         "experience_positions": experience_positions,
                         "window_ids": {row["id"] for row in window},
-                        "success_ids": window_success_ids,
+                        **window_bindings,
                     }
                     experience_window, cuts = _experience_window(
                         window, originals, experience_extra_budget
@@ -755,7 +792,8 @@ def extract_episode(
                     continue
                 kind_drafts, kind_notes, kind_dropped = outcome
                 if key == experience.KIND:
-                    success_ids.update(window_success_ids)
+                    for name, ids in window_bindings.items():
+                        bindings[name].update(ids)
                 window_drafts.extend(kind_drafts)
                 window_notes.extend(kind_notes)
                 window_dropped += kind_dropped
@@ -840,10 +878,14 @@ def extract_episode(
             dropped + len(drafts),
         )
     _witness_validations(
-        drafts,
+        [
+            d
+            for d in drafts
+            if d["kind"] == experience.KIND and d["card"].get("status") == "verified"
+        ],
         messages,
         getattr(hub, "judge", None),
-        success_ids=success_ids,
+        success_ids=bindings["success_ids"],
         truncated=experience_cuts,
     )
     eligible = []
@@ -862,9 +904,11 @@ def extract_episode(
             notes,
             input_budget,
             experience_lang,
-            success_ids=success_ids,
+            success_ids=bindings["success_ids"],
+            reply_ids=bindings["reply_ids"],
             sources=ordered_messages,
         )
+        drafts = _prefer_verified_feedback(drafts, bindings["feedback_ids"], notes)
         dropped += len(eligible) - len(drafts)
     distinct = _distinct_progress(drafts, notes)
     dropped += len(drafts) - len(distinct)

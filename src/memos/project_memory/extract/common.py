@@ -825,7 +825,11 @@ def _draft(
         draft["citations"], unknown = _citations(raw.get("citations"), resolvable or {})
         if unknown:
             _note(notes, raw, "unknown_citation", unknown=unknown)
-    if kind == "experience" and (note := _note_basis(raw, ref, agent_notes or [])):
+    if (
+        kind == "experience"
+        and draft["card"].get("status") != "candidate"
+        and (note := _note_basis(raw, ref, agent_notes or []))
+    ):
         # Based on the Agent's own note: the note is evidence of kind experience_note with the
         # agent_note signal; whether the experience holds is still checked against the results.
         draft["signal"] = AGENT_NOTE
@@ -973,6 +977,52 @@ def _admission_fields(basis: Any) -> dict[str, str]:
     return fields
 
 
+def _candidate_error(
+    fields: dict[str, str],
+    by_id: dict[str, dict],
+    positions: dict[str, int],
+    window_ids: set[str],
+    item: dict,
+) -> str | None:
+    if fields.get("type") != "feedback":
+        return "admission_invalid_type"
+    if tuple(fields) != ("type", "feedback_id", "reply_id", "reason"):
+        return "admission_invalid_format"
+    feedback, reply = fields["feedback_id"], fields["reply_id"]
+    if (
+        feedback != item["message_id"]
+        or item.get("origin") != "member"
+        or feedback not in window_ids
+        or by_id[feedback]["role"] not in _ROLE_MEMBER
+    ):
+        return "admission_invalid_feedback_id"
+    member = by_id[feedback]
+    if reply not in window_ids or by_id[reply]["role"] not in _ROLE_AGENT:
+        return "admission_invalid_reply_id"
+    response = by_id[reply]
+    if positions[reply] <= positions[feedback] or response.get("turn_id") != (
+        member.get("turn_id") or feedback
+    ):
+        return "admission_invalid_reply_order"
+    if not (response.get("content") or "").strip():
+        return "admission_empty_reply"
+
+    # Only an exact match at the declared source may reach normal quote resolution.
+    field = item.get("source_path", "/content")
+    quote = item.get("quote")
+    if field != "/content" and not any(
+        a["source_path"] == field for a in _attachment_inputs(member)
+    ):
+        return "admission_invalid_feedback_source"
+    if (
+        not isinstance(quote, str)
+        or not quote.strip()
+        or quote not in (text_at(member, field) or "")
+    ):
+        return "admission_invalid_feedback_quote"
+    return None
+
+
 def _admission_error(
     fields: dict[str, str],
     by_id: dict[str, dict],
@@ -984,6 +1034,9 @@ def _admission_error(
     """Check structural evidence only. The writer decides what failed and why."""
     if not fields:
         return "admission_invalid_format"
+    card = item.get("card")
+    if isinstance(card, dict) and card.get("status") == "candidate":
+        return _candidate_error(fields, by_id, positions, window_ids, item)
     path = fields.get("type")
     if path == "trial":
         required = ("type", "subproblem", "failure_count", "failure_ids", "success_id", "reason")
@@ -1074,6 +1127,8 @@ def _verify_drafts(
     experience_window: list[dict] | None = None,
     experience_positions: dict[str, int] | None = None,
     success_ids: dict[str, str] | None = None,
+    reply_ids: dict[str, str] | None = None,
+    feedback_ids: dict[str, str] | None = None,
     visible_text: dict[str, str] | None = None,
     judge: Any | None = None,
 ) -> tuple[list[dict], list[dict]]:
@@ -1197,8 +1252,21 @@ def _verify_drafts(
         )
         if draft:
             if draft["kind"] == "experience":
-                assert success_ids is not None
-                success_ids[draft["draft_id"]] = fields["success_id"]
+                assert (
+                    success_ids is not None and reply_ids is not None and feedback_ids is not None
+                )
+                key = draft["draft_id"]
+                # The last draft for this identity wins, including its evidence.
+                if key in valid:
+                    for ids in (success_ids, reply_ids, feedback_ids):
+                        ids.pop(key, None)
+                if draft["card"].get("status") == "candidate":
+                    draft["card"]["validation_witnessed"] = False
+                    reply_ids[key] = fields["reply_id"]
+                elif draft["card"].get("status") == "verified":
+                    success_ids[key] = fields["success_id"]
+                    if fields["type"] == "feedback":
+                        feedback_ids[key] = fields["feedback_id"]
             if ev.active() and draft["kind"] == "experience":
                 ev.record(
                     "S2",

@@ -763,3 +763,44 @@ def _restart_after_publications(add_store, project_db, hub):
         job
     )
     return stored
+
+
+def test_unexecuted_member_correction_stores_candidate_alone(add_store, project_db, space):
+    hub = _lane_hub()
+    original = hub.write.side_effect
+    correction = "Comparing totals misses duplicates. Compare counts per ID instead."
+
+    def write(scope, prompt, inputs):
+        if scope == "episode.extract.timeline":
+            return {"drafts": []}
+        result = original(scope, prompt, inputs)
+        if scope == "episode.extract.experience":
+            member, reply = inputs["episode"]
+            (draft,) = result["drafts"]
+            draft.update(
+                message_id=member["id"],
+                quote=correction,
+                origin="member",
+                content=correction,
+                admission_basis=f"type:feedback｜feedback_id:{member['id']}｜reply_id:{reply['id']}｜reason:Correction acknowledged",
+            )
+            draft["card"].update(
+                task="Check import",
+                problem="Totals miss duplicates",
+                apply_steps="Compare counts per ID.",
+                status="candidate",
+                signal="none",
+                validation=None,
+            )
+        return result
+
+    hub.write.side_effect = write
+    _add(AddAcceptance(add_store, db=project_db), "import", correction, reply="Understood.")
+    drain(project_db, _all_steps(project_db, add_store, hub))
+    with add_store.transaction(readonly=True) as cur:
+        cur.execute("SELECT entry_type, extra FROM project_entries")
+        (entry,) = cur.fetchall()
+    assert entry["entry_type"] == "experience"
+    extra = entry["extra"]
+    assert extra["exp_status"] == "candidate"
+    assert extra["signal"] == "none" and extra["card"]["validation"] is None

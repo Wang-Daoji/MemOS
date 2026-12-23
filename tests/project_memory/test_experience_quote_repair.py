@@ -3,7 +3,7 @@
 import pytest
 
 from memos.project_memory.add_extraction import extract_episode
-from tests.project_memory.test_add_extraction import Writer, row
+from tests.project_memory.test_add_extraction import Writer, _correction, row
 
 
 QUOTE = "The dry run skipped archived records."
@@ -188,3 +188,34 @@ def test_only_unresolved_quote_falls_back_to_original_message():
         if scope == "episode.quote.semantic.experience"
     ]
     assert checks and all(message == {"/content": RESULT} for message in checks)
+
+
+@pytest.mark.parametrize("source", ["attachment", "wrong_field", "reply", "paraphrase", "loose"])
+def test_candidate_requires_exact_member_quote_in_designated_field(source, monkeypatch):
+    draft = _correction()
+    quote = draft["quote"]
+    ask = row("ask", "user", "请改一下。")
+    reply = row("reply", "assistant", "明白。")
+    if source in ("attachment", "wrong_field"):
+        ask["attachments"] = [{"status": "done", "text": quote}]
+        if source == "attachment":
+            draft["source_path"] = "/attachments/0/text"
+    elif source == "reply":
+        reply["content"] = quote
+    elif source == "loose":
+        ask["content"] = quote.replace("，", "， ")
+    else:
+        ask["content"] = "总数不可靠，改成逐个核对编号次数。"
+    writer = Writer({"episode_summary": "核对导入", "drafts": [draft]})
+
+    def unexpected_judge(*args, **kwargs):
+        pytest.fail("Candidate corrections cannot use semantic quote repair")
+
+    monkeypatch.setattr("memos.project_memory.extract.soft.quote_meaning", unexpected_judge)
+    result = _extract(writer, [ask, reply])
+    if source == "attachment":
+        (stored,) = result["drafts"]
+        assert stored["source_refs"][0]["source_path"] == draft["source_path"]
+    else:
+        assert not result["drafts"]
+        assert not writer.inputs("episode.review.experience")

@@ -8,7 +8,7 @@ from memos.project_memory.add_extraction import extract_episode
 from memos.project_memory.extract import experience, experience_review
 from memos.project_memory.judge import LLMBackend, ModelError
 from tests.project_memory.helpers import review_reply
-from tests.project_memory.test_add_extraction import Writer, row
+from tests.project_memory.test_add_extraction import Writer, _correction, row
 
 
 SCOPE = "episode.review.experience"
@@ -227,7 +227,7 @@ def test_review_does_not_lose_a_clipped_source_or_reintroduce_its_full_body():
     # In storage content has already been shortened to the per-entry limit.
     draft["content"] = "检查响应头"
     assert review_drafts(
-        hub, [draft], rows, [], 300, "zh", success_ids={"first": "a"}, sources=[]
+        hub, [draft], rows, [], 300, "zh", reply_ids={}, success_ids={"first": "a"}, sources=[]
     ) == [draft]
     (sent,) = hub.inputs(SCOPE)
     assert sent["evidence_gaps"]["a"] == ["/content"]
@@ -259,6 +259,7 @@ def test_attachment_evidence_and_review_batch_boundaries():
             [],
             12000,
             "en",
+            reply_ids={},
             success_ids={str(i): "a" for i in range(4)},
             sources=[],
         )
@@ -335,7 +336,7 @@ def test_review_gaps_identify_removed_rows_and_attachments_without_leaking_text(
     ]
     hub = ReviewHub([])
     experience_review.review_drafts(
-        hub, [draft], rows, [], 100, "zh", success_ids={"x": "t"}, sources=[]
+        hub, [draft], rows, [], 100, "zh", reply_ids={}, success_ids={"x": "t"}, sources=[]
     )
     (sent,) = hub.inputs(SCOPE)
     assert sent["evidence_gaps"] == {"a": ["/content", "/attachments/1/text"], "t": ["*"]}
@@ -417,3 +418,71 @@ def test_duplicate_verdict_cannot_replace_another_draft():
         extract_episode(
             ReviewHub(drafts, duplicate), {"id": "ep"}, _messages(), entry_types=["experience"]
         )
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_candidate_example_and_review_agree(lang):
+    prompt = experience.prompt({}, lang)
+    start = prompt.rindex('{"drafts": [', 0, prompt.index("reply_id:m22"))
+    output, _ = json.JSONDecoder().raw_decode(prompt[start:])
+    (draft,) = output["drafts"]
+    assert draft["admission_basis"].startswith(
+        "type:feedback｜feedback_id:m21｜reply_id:m22｜reason:"
+    )
+    assert draft["message_id"] == "m21" and draft["origin"] == "member"
+    assert draft["card"]["status"] == "candidate"
+    assert draft["card"]["validation"] is None and draft["card"]["signal"] == "none"
+    for key in ("candidate", "reply_id", "verified", "success_id"):
+        assert key in experience_review.prompt(lang)
+
+
+@pytest.mark.parametrize(
+    "feedback,reply",
+    [
+        ("新增一个导出按钮。", "我会按编号比对。"),
+        ("总数不对。", "我建议按编号比对。"),
+        ("只查总数会漏检，请按编号比对。", "已按编号比对，执行失败。"),
+        ("只查总数会漏检，请按编号比对。", "已经执行，结果还不知道。"),
+    ],
+)
+def test_candidate_review_rejects_unsupported_corrections(feedback, reply):
+    draft = {**_correction(), "quote": feedback}
+    hub = ReviewHub([draft], lambda reviews: reviews[0].update(facts_supported="no"))
+    messages = [row("ask", "user", feedback), row("reply", "assistant", reply)]
+    result = extract_episode(hub, {"id": "e"}, messages)
+    assert not result["drafts"]
+    assert hub.inputs(SCOPE)[0]["drafts"][0]["reply_id"] == "reply"
+
+
+def test_mixed_review_keeps_candidate_with_evidence_gap_on_resume():
+    correction = _correction()
+    correction.update(
+        message_id="m5", admission_basis="type:feedback｜feedback_id:m5｜reply_id:m6｜reason:仅回复"
+    )
+    messages = [
+        *_messages(),
+        row("same", "user", correction["quote"], turn_id="second", message_seq=5),
+        row("same", "assistant", "好的" + "。" * 8000, turn_id="second", message_seq=6),
+    ]
+    verified = _draft("a", "检查响应头。", "检查响应头")
+    hub = ReviewHub([verified], lambda reviews: reviews.clear())
+    hub.answers = (*hub.answers, {"episode_summary": "核对导入", "drafts": [correction]})
+    saved = []
+    options = {"input_budget": 1600, "entry_types": {"experience"}}
+    with pytest.raises(ModelError):
+        extract_episode(hub, {"id": "e"}, messages, on_window=saved.append, **options)
+
+    def unsure(reviews):
+        for review in reviews:
+            review["facts_supported"] = "unsure"
+
+    hub.change = unsure
+    result = extract_episode(hub, {"id": "e"}, messages, checkpoint=saved[-1], **options)
+    assert len(result["drafts"]) == 2
+    batch = hub.inputs(SCOPE)[-1]
+    assert batch["evidence_gaps"]
+    sent = {d["message_id"]: d for d in batch["drafts"]}
+    assert sent["m5"]["reply_id"] == "m6" and "success_id" not in sent["m5"]
+    ref = next(d for d in result["drafts"] if d["card"]["status"] == "candidate")["source_refs"][0]
+    assert (ref["message_id"], ref["message_seq"]) == ("same", 5)
+    assert sent["a"]["success_id"] == "t" and "reply_id" not in sent["a"]

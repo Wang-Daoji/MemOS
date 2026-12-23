@@ -21,6 +21,7 @@ from tests.project_memory.helpers import (
     drain,
     extract_reply,
     model_hub,
+    review_reply,
     status_reply,
 )
 from tests.project_memory.test_add_runtime import _runtime
@@ -97,6 +98,8 @@ def _lane_hub():
     hub = model_hub()
 
     def write(scope, _prompt, inputs):
+        if scope == "episode.review.experience":
+            return review_reply(inputs)
         if scope == "episode.summary" or scope.startswith("episode.extract."):
             message = inputs["episode"][-1]
             text = message["content"]
@@ -144,11 +147,63 @@ def _lane_hub():
 
     hub.write.side_effect = write
     # Each Episode continues the previous one, and a recalled card is relevant.
-    keep = {"episode.boundary", "exp.relevant", "exp.gate", "episode.gate.experience"}
+    keep = {"episode.boundary", "exp.relevant", "exp.gate"}
     hub.judge.side_effect = lambda scope, state, questions: {
         q: Answer(q, "yes" if scope in keep else "no") for q in questions
     }
     return hub
+
+
+@pytest.mark.parametrize(
+    "status,with_timeline",
+    [("failed_attempt", False), ("failed_attempt", True), ("candidate", True), ("verified", True)],
+)
+def test_experience_storage_requires_verified_success(
+    add_store, project_db, space, status, with_timeline
+):
+    hub = _lane_hub()
+    original = hub.write.side_effect
+    failure = "A single export timed out."
+    text = failure if status == "failed_attempt" else failure + " Export in batches."
+    if status == "verified":
+        text += " The batched export passed."
+
+    def write(scope, prompt, inputs):
+        if scope == "episode.extract.timeline" and not with_timeline:
+            return {"drafts": []}
+        result = original(scope, prompt, inputs)
+        if scope == "episode.extract.experience":
+            (draft,) = result["drafts"]
+            draft["card"].update(
+                status=status,
+                failed_attempt=failure,
+                signal="none" if status == "candidate" else "test",
+                validation=None if status == "candidate" else text,
+            )
+        return result
+
+    hub.write.side_effect = write
+    eid = _add(AddAcceptance(add_store, db=project_db), "export", "Retry export.", reply=text)
+    drain(project_db, _all_steps(project_db, add_store, hub))
+    episode = add_store.load_episode(eid)
+    assert episode["stage"] == 5
+    with add_store.transaction(readonly=True) as cur:
+        cur.execute("SELECT entry_type, extra FROM project_entries")
+        rows = cur.fetchall()
+    assert any(row["entry_type"] == "timeline" for row in rows) == with_timeline
+    if not with_timeline:
+        assert episode["outcome"] == "skipped"
+        assert not episode["drafts"] and not rows
+    cards = [row["extra"] for row in rows if row["entry_type"] == "experience"]
+    if status != "verified":
+        assert not cards
+        assert not any(
+            call.args[0] == "episode.review.experience" for call in hub.write.call_args_list
+        )
+    else:
+        (card,) = cards
+        assert card["exp_status"] == status
+        assert card["card"]["failed_attempt"] == failure
 
 
 def _two_attached(add_store, project_db, hub, first, second):

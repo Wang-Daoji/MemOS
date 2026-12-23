@@ -594,7 +594,7 @@ def _draft(
     agent_notes: list[dict] | None = None,
     resolvable: dict[str, str] | None = None,
     episode_messages: dict[str, dict] | None = None,
-    clipped: bool = False,
+    found: tuple[str, dict] | None = None,
     visible_text: dict[str, str] | None = None,
     judge: Any | None = None,
 ) -> dict | None:
@@ -612,8 +612,7 @@ def _draft(
         or not isinstance(field, str)
     ):
         return drop("invalid_shape")
-    found = resolve_quote(row, raw.get("quote"), field, clipped=clipped and kind == "experience")
-    if found is None and kind == "experience":
+    if found is None and kind == "experience" and isinstance(raw.get("quote"), str):
         found = soft.quote_meaning(judge, row, raw.get("quote") or "", field)
     owner = _origin_task(member)
     if found is None:
@@ -816,10 +815,6 @@ def _draft(
         ):
             if why is not None:
                 ev.filter_reason("why_invalid_or_duplicate")
-            draft["card"]["why"] = None
-        elif judge is None and not any(why in excerpt for excerpt in (text, *contextual_text)):
-            # Without a judge, keep only an explanation found verbatim in a verified source.
-            ev.filter_reason("why_no_evidence")
             draft["card"]["why"] = None
     if is_decision:
         draft["author_role"] = speaker_role(member, draft["author_name"])
@@ -1044,6 +1039,27 @@ def _admission_error(
     return None
 
 
+def _unique_experience_quote(quote: Any, window: list[dict], by_id: dict[str, dict]) -> dict | None:
+    """Relocate only verbatim text visible in this window. Offsets belong to the original."""
+    if not isinstance(quote, str) or not quote.strip() or OMISSION in quote:
+        return None
+    match = None
+    for row in window:
+        fields = [("/content", row["content"])]
+        fields.extend((a["source_path"], a["text"]) for a in row.get("attachments", []))
+        for path, visible in fields:
+            if quote not in visible:
+                continue
+            if match is not None:
+                return None
+            original = text_at(by_id[row["id"]], path) or ""
+            start = original.find(quote)
+            if start < 0 or original.find(quote, start + 1) >= 0:
+                return None
+            match = source_ref(row["id"], path, start, start + len(quote))
+    return match
+
+
 def _verify_drafts(
     raw_drafts: list,
     episode: dict,
@@ -1055,6 +1071,7 @@ def _verify_drafts(
     aliases: dict[str, str] | None = None,
     truncations: dict[str, list[str]] | None = None,
     window_ids: set[str] | None = None,
+    experience_window: list[dict] | None = None,
     experience_positions: dict[str, int] | None = None,
     success_ids: dict[str, str] | None = None,
     visible_text: dict[str, str] | None = None,
@@ -1125,6 +1142,35 @@ def _verify_drafts(
         ):
             _note(notes, item, "message_not_in_window")
             continue
+        field = item.get("source_path", "/content")
+        quote = item.get("quote")
+        experience = item.get("kind") == "experience"
+        found = resolve_quote(
+            row,
+            quote,
+            field,
+            clipped=experience
+            and isinstance(field, str)
+            and field in (truncations or {}).get(mid, ()),
+        )
+        if (
+            found is None
+            and experience
+            and experience_window
+            and any(visible["id"] == mid for visible in experience_window)
+        ):
+            match = _unique_experience_quote(quote, experience_window, by_id)
+            # Do not transfer authorship to another member's turn. Derive chronology,
+            # supporting replies and all evidence below from the corrected source.
+            if (
+                match
+                and witnesses.get(match["message_id"]) is member
+                and (window_ids is None or match["message_id"] in window_ids)
+            ):
+                found = (match["source_path"], match)
+                mid = match["message_id"]
+                row = by_id[mid]
+                item = {**item, "message_id": mid}
         turn = str(member.get("turn_id") or member["message_id"])
         support = {
             mid: later
@@ -1147,7 +1193,7 @@ def _verify_drafts(
             episode_messages=by_id,
             visible_text=visible_text,
             judge=judge,
-            clipped=item.get("source_path", "/content") in (truncations or {}).get(mid, ()),
+            found=found,
         )
         if draft:
             if draft["kind"] == "experience":

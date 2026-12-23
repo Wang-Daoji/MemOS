@@ -32,7 +32,16 @@ from memos.project_memory.entry_checkpoint import digest
 from memos.project_memory.judge import ModelError, ModelHub
 from memos.project_memory.types import time_key
 
-from . import decision, experience, gates, reading, summary, timeline, timeline_checks
+from . import (
+    decision,
+    experience,
+    experience_review,
+    gates,
+    reading,
+    summary,
+    timeline,
+    timeline_checks,
+)
 from .common import (
     _EXTRACTION_ATTEMPTS,
     _GREETING,
@@ -356,33 +365,6 @@ def _record_experience_drop(draft: dict, reason: str, notes: list[dict]) -> None
     )
 
 
-def _gate_experiences(
-    hub: ModelHub, drafts: list[dict], notes: list[dict], sources: list[dict]
-) -> tuple[list[dict], int]:
-    """Check reusable methods in one batch. Only an explicit no rejects a verified card."""
-    judge = getattr(hub, "judge", None)
-    experiences = [draft for draft in drafts if draft["kind"] == "experience"]
-    if judge is None or not experiences:
-        return drafts, 0
-    answers = judge(
-        gates.EXPERIENCE_SCOPE,
-        gates.experience_state(experiences, sources),
-        gates.experience_questions(experiences),
-    )
-    kept = []
-    for draft in drafts:
-        if draft["kind"] == "experience" and not gates.keeps_experience(answers, draft):
-            _record_experience_drop(draft, "gate_rejected", notes)
-            continue
-        if draft["kind"] == "experience" and draft["card"].get("why"):
-            answer = answers.get(f"why:{draft['draft_id']}")
-            if answer is None or not answer.is_yes:
-                ev.record("S2", "filter", draft_id=draft["draft_id"], reason="why_gate_rejected")
-                draft["card"]["why"] = None
-        kept.append(draft)
-    return kept, len(drafts) - len(kept)
-
-
 _CONFIRMATION = re.compile(
     r"(?:同意|收到|可以|确认|好[的]?|按这个[办做]?|就这样|yes|ok(?:ay)?|agreed|approved|go ahead)[!！。.?？\s]*",
     re.I,
@@ -533,6 +515,11 @@ def extract_episode(
                 kinds,
                 LIMITS,
                 extraction_prompt(kinds),
+                *(
+                    [experience_review.prompt(experience_lang)]
+                    if experience.KIND in enabled
+                    else []
+                ),
                 models,
                 [[row["id"] for row in window] for window in windows],
                 [
@@ -720,6 +707,7 @@ def extract_episode(
                     experience_window, cuts = _experience_window(
                         window, originals, experience_extra_budget
                     )
+                    evidence["experience_window"] = experience_window
                     experience_cuts.update(cuts)
                     inputs = {**inputs, "episode": experience_window}
                 futures[
@@ -865,8 +853,19 @@ def extract_episode(
             dropped += 1
             continue
         eligible.append(draft)
-    drafts, gated = _gate_experiences(hub, eligible, notes, sources)
-    dropped += gated
+    drafts = eligible
+    if any(d["kind"] == experience.KIND for d in eligible):
+        drafts = experience_review.review_drafts(
+            hub,
+            eligible,
+            _input_rows(ordered_messages, anchors, agent_notes),
+            notes,
+            input_budget,
+            experience_lang,
+            success_ids=success_ids,
+            sources=ordered_messages,
+        )
+        dropped += len(eligible) - len(drafts)
     distinct = _distinct_progress(drafts, notes)
     dropped += len(drafts) - len(distinct)
     drafts = distinct

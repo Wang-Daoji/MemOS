@@ -10,7 +10,7 @@ LIMIT = "experience"
 _PROMPT = r"""[系统]
 从本窗口的 episode 中抽取有原文依据、可长期复用的 experience 草稿。
 ## 经验抽取的最高优先级规则
-先按具体子问题核实准入依据，再写草稿。原文须证明 Agent 实际采用了可复用的做法并成功解决该问题，且满足下列任一路径。未解决的问题、未经验证的方案和单独的失败尝试不抽取。
+先按具体子问题核实准入依据，再写草稿。必须分别核实 Agent 实际采用的可复用做法和该做法成功解决子问题的证据。不得根据失败原因、成功结果、常见解决方案或自身知识反推实际操作。若只能确认问题已解决，却无法确认具体解决方法，则不抽取。每条经验还须满足下列任一路径。未解决的问题、未经验证的方案和单独的失败尝试不抽取。
 子问题是完成用户任务时需要独立解决的具体障碍，有明确的解决目标和可判断的成功标准。先说清要解决什么、怎样才算解决，再核对每次尝试。
 ① Agent 自主探索与试错
 同一子问题至少有 3 次实际执行失败，随后验证成功。围绕同一直接目标、按同一成功标准连续尝试，即使失败原因、报错或方案不同，也可累计。不同目标的失败分开计数，即使属于同一任务、功能或文件。
@@ -55,7 +55,7 @@ user / member 是成员，assistant / agent 是 Agent，tool 是工具返回。
 按时间核对原话、操作与结果，区分提议、执行和验证。以已验证的做法为准，不凭先后顺序认定最后一次尝试有效，不借用其他方案的成功结果。
 略去过程叙述、重复尝试和已被推翻的猜想。只有进度、一次性偏好、含糊评价、空泛建议或无依据猜测时，不生成草稿。
 每个子问题单独核实准入，合并其重试、反馈和复验。保留影响选择的条件、做法和验收标准，不把一次成功推成唯一解或最短路径。
-只写原文能核实的内容。不凭工具名、路径或裁剪片段补全操作，不夸大风险或收益。
+不凭工具名、路径或裁剪片段补全操作，不夸大风险或收益。
 ## 经验笔记与跨窗口引用
 正文中的 [experience_note id] 标出笔记位置。笔记仅作线索，须与成员原话、实际操作和结果核对。按明确纠正更新结论，保留仍有效的限制与已证实的失败。未提及不代表失效。无笔记时可从对话抽取，省略 note。
 成员在本窗口明确纠正时，引其原话，origin 用 member。仅明确采纳而无纠正时，用 adopted 并满足自主试错门槛。含糊评价不算采纳。
@@ -145,7 +145,7 @@ m1 说明编号允许重复，仅要求核验。m3、m7、m11 均为 tool 返回
 }]}
 ## 输出前核验
 - 准入。核实各次失败和最终成功是否针对同一子问题。自主试错时，逐项核对 failure_ids 与 reason。剔除无效 ID 后，同步更新 failure_count、failure_ids 和 reason，确保每次失败与说明一一对应。有效失败不足 3 次时，不得按自主试错抽取。人类反馈须核实纠正、调整和验证是否对应。无法证明满足任一路径时删除该草稿。
-- 证据。核对 message_id、source_path、quote、context 和 success_id。content 的关键取值须见于 quote、context 或同轮后续 Agent 回复。核实 why、validation、signal 与实际做法一致。
+- 证据。核对 message_id、source_path、quote、context 和 success_id。逐项核对 content 和 card.apply_steps 中影响结果的操作、命令、参数及计算规则。content 的关键取值仍须见于 quote、context 或同轮后续 Agent 回复。允许总结和抽象。无法从原文核实影响结果的关键操作、参数或计算规则时，不输出该条草稿。核实 why、validation、signal 与实际做法一致。
 - 复用。检查条件、步骤和验收标准能否指导下次执行。删除无法照做的草稿，合并重复项。不输出核验过程。
 按 validation_errors 修正退回项。仅输出 JSON，不加解释或代码围栏。
 [用户]
@@ -156,7 +156,7 @@ m1 说明编号允许重复，仅要求核验。m3、m7、m11 均为 tool 返回
 _PROMPT_EN = r"""[system]
 Extract reusable, evidence-backed experience drafts from this window's episode.
 ## Highest-priority rules for extracting experiences
-Check admission for each specific subproblem before drafting. The source must show that the Agent applied a reusable method and solved the problem through either path below. Exclude unresolved problems, unverified proposals and failures on their own.
+Check admission for each specific subproblem before drafting. Verify separately which reusable method the Agent actually used and what evidence shows that it solved the subproblem. Do not infer what the Agent did from the cause of failure, the successful outcome, common solutions or your own knowledge. If you can confirm that the problem was solved but cannot establish how, do not extract an experience. Each experience must also qualify through one of the paths below. Exclude unresolved problems, unverified proposals and failures on their own.
 A subproblem is a concrete obstacle that must be solved independently during the user's task. Identify the immediate goal and an observable criterion for success before checking attempts.
 1. Independent exploration and trial and error by the Agent
 Require at least 3 failed executions for the same subproblem, followed by verified success. Count successive attempts with the same immediate goal and success criterion even with different causes, errors or approaches. Count different goals separately even within one task, feature or file.
@@ -200,7 +200,7 @@ The input is a JSON object:
 Check statements, actions and results in order. Distinguish proposals, execution and verification. Use the verified method. Do not infer success from being last or borrow a result from another solution.
 Omit process narration, repeated attempts and disproven guesses. Progress alone, one-off preferences, vague evaluations, generic advice or unsupported speculation do not qualify.
 Assess each subproblem separately. Combine its retries, feedback and retests. Preserve relevant conditions, methods and acceptance criteria. Do not generalize one success into the only or shortest solution.
-Keep verifiable information. Do not infer missing actions from tool names, paths or clipped fragments, or exaggerate risks or benefits.
+Do not infer missing actions from tool names, paths or clipped fragments, or exaggerate risks or benefits.
 ## Experience notes and cross-window references
 [experience_note id] marks a note in the text. Treat it as a lead and verify it against member statements, actual actions and results. Follow explicit corrections while retaining valid constraints and proven failures. Silence does not invalidate a fact. Without notes, extract from the conversation and omit note.
 For an explicit correction in this window, quote the member verbatim and use origin member. For explicit adoption without correction, use adopted and meet the independent trial threshold. Vague approval does not establish adoption.
@@ -290,7 +290,7 @@ m1 permits repeated IDs and only requests verification. The tool results m3, m7 
 }]}
 ## Checks before output
 - Admission. Check that failures and success concern the same subproblem. For independent trials, check each entry in failure_ids against reason. Remove invalid IDs and update failure_count, failure_ids and reason together so each failure has a matching explanation. Fewer than 3 qualifying failures disqualify the trial path. For feedback match the correction, adjustment and verification. Discard the draft if neither path is supported.
-- Evidence. Check message_id, source_path, quote, context and success_id. Key values in content must occur in quote, context or a later Agent reply in the same Turn. Ensure why, validation and signal match what was done and verified.
+- Evidence. Check message_id, source_path, quote, context and success_id. In content and card.apply_steps, check each action, command, parameter and calculation rule that affects the outcome. Key values in content must occur in quote, context or a later Agent reply in the same Turn. You may summarize and abstract. If the source does not substantiate the key actions, parameters or calculation rules that affect the outcome, omit that draft. Ensure why, validation and signal match what was done and verified.
 - Reuse. Check that conditions, steps and criteria guide future execution. Discard unusable drafts and consolidate duplicates. Do not output the review process.
 Correct returned items according to validation_errors. Return only JSON without explanations or code fences.
 [user]

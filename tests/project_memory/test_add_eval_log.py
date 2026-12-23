@@ -163,3 +163,16 @@ def test_unfiled_write_links_temporary_and_storage_ids(output):
     assert event["changes"][0]["stored_id"] == "experience_db"
     assert event["actions"][0]["stored_id"] == "experience_db"
     assert event["changes"][0]["id"] == "draft-based"
+
+
+def test_formation_snapshot_includes_recent_topic_fallback(output):
+    from memos.project_memory.add_algorithm import RecallIndex, recall_formation_candidates
+    from tests.project_memory.test_add_assignment import episode, topic
+
+    index = RecallIndex("space", [topic("pool", "project")])
+    with capture():
+        candidates = recall_formation_candidates(episode("ep", episode_summary="另一种描述"), index)
+    (snapshot,) = records(output)
+    assert candidates[0]["recall"]["channels"] == ["recent"]
+    assert snapshot["phase"] == "formation"
+    assert [c["id"] for c in snapshot["candidates"]] == ["pool"]

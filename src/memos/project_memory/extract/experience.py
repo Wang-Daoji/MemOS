@@ -99,9 +99,9 @@ prior、previous_summary 和 running_summary 仅帮助理解指代。跨窗口�
 card 仅使用下列 9 个字段。不要写入系统维护的 confidence、version 或输入中的 anchors。
 - task（必填）：用简短短语概括同类任务，便于检索和合并。略去本次特有的文件名、命令、成员名和取值。
 - problem（必填）：概括同类任务可复用的问题，写明具体对象、症状或需纠正的做法、要作出的判断或验收要求。原文有触发条件时写明，不虚构故障。
-- apply_conditions（可选，字符串或 null）：保留影响操作或结果的前提、环境、版本和例外，区分必要条件、可选条件和默认行为。条件不同不单独拆卡。无法核实时填 null。
+- apply_conditions（可选，字符串或 null）：说明这条经验在什么情况下适用。保留影响经验适用性的前提、环境、版本和例外，区分必要条件、可选条件和默认行为。条件不同不单独拆卡。无法核实时填 null。
 - failed_attempt（可选，字符串或 null）：概括成功前的失败操作、条件和表现。没有失败尝试就写 null。
-- why（可选，字符串或 null）：概括原文明确给出的原因或取舍，依据来自 quote、同一消息或 context。不得从先后顺序、失败或成功倒推。缺乏依据或与 problem、failed_attempt 重复时填 null。
+- why（可选，字符串或 null）：解释这条经验成立的原因或选择该做法的依据。仅概括 quote、同一消息或 context 中明确说明的内容，不得从先后顺序、失败或成功倒推。缺乏依据或与 problem、failed_attempt 重复时填 null。
 - apply_steps（必填）：可复用的做法，用「1. …\n2. …」编号，一步一句，最多 8 步。此处限制的是最终做法的步骤数，与准入时统计的试错次数无关。
   假设执行者只能看到这张卡。按实际生效的顺序写清操作对象、方法和验收办法。保留影响结果的参数、标识符、边界和例外。多种做法分别说明选择条件。一步足够就写一步。
   对照原文检查能否照做。补齐有据可查的关键细节，删去未经验证的操作、限制和推断。命令、数值和路径遵守上文保真与脱敏规则。不要重演试错过程。
@@ -244,9 +244,9 @@ Each draft requires admission_basis, kind, message_id, quote, content and card.
 Use only the following nine fields. Omit system-managed confidence and version and input anchors.
 - task (required): briefly name the type of task for retrieval and merging. Omit one-off file names, commands, member names and values.
 - problem (required): generalize the problem for similar tasks. Identify the object, symptoms or practice to correct, the decision or acceptance criteria. Include explicit triggers. Never invent a fault.
-- apply_conditions (optional string or null): keep prerequisites, environments, versions and exceptions affecting the action or outcome. Different conditions alone do not require separate cards. Use null without evidence.
+- apply_conditions (optional string or null): explain when this experience applies. Preserve prerequisites, environments, versions and exceptions that affect its applicability. Distinguish required conditions, optional conditions and default behavior. Different conditions alone do not require separate cards. Use null if the conditions cannot be verified.
 - failed_attempt (optional string or null): summarize failed actions, conditions and results before success. Use null if none failed.
-- why (optional string or null): summarize only explicit causes or tradeoffs supported by quote, the same message or context. Do not infer causes from sequence, failure or success. Use null if unsupported or redundant with problem or failed_attempt.
+- why (optional string or null): explain why this experience holds or the rationale for choosing this approach. Summarize only what is explicitly stated in quote, the same message or context. Do not infer causes from sequence, failure or success. Use null if unsupported or redundant with problem or failed_attempt.
 - apply_steps (required): number reusable steps as "1. …\n2. …", one sentence per step, at most 8 steps. This limit applies to the final method, independently of the failure count.
   Assume the next Agent sees only this card. State the object, method and acceptance check in effective execution order. Preserve relevant parameters, identifiers, boundaries and exceptions. For alternatives explain when to choose each. One step suffices when appropriate.
   Check that the method can be followed. Include critical details supported by the source and remove unverified actions, restrictions and inferences. Preserve commands, numbers and paths under the rules above. Do not replay trial and error.

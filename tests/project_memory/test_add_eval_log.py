@@ -88,6 +88,24 @@ def test_raw_reply_before_parser_and_snapshot(output):
     assert next(r["drafts"] for r in rows if r["event"] == "drafts") == result["drafts"]
 
 
+def test_review_rejection_links_validated_draft_to_empty_snapshot(output):
+    from tests.project_memory.test_experience_review import ReviewHub, _draft, _messages
+
+    def reject(reviews):
+        reviews[0]["step_checks"][0]["status"] = "unsupported"
+
+    hub = ReviewHub([_draft("a", "检查响应头。", "检查响应头")], reject)
+    with capture():
+        result = extract_episode(hub, {"id": "ep"}, _messages(), entry_types=["experience"])
+    rows = records(output)
+    validated = next(r for r in rows if r["event"] == "validated")
+    rejected = next(r for r in rows if r["event"] == "filter")
+    assert rejected["draft_id"] == validated["draft_id"] == result["draft_notes"][0]["draft_id"]
+    assert rejected["reason"] == "experience_review_unsupported"
+    assert rejected["step"] == 1
+    assert next(r["drafts"] for r in rows if r["event"] == "drafts") == result["drafts"] == []
+
+
 def test_candidate_batches_and_committed_actions(output):
     hub = Hub(lambda ids: [action(i) for i in ids])
     with capture():

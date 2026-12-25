@@ -179,6 +179,7 @@ def review_reply(inputs):
             {
                 "draft_id": draft["draft_id"],
                 "has_reuse_value": True,
+                "has_information_gain": True,
                 "facts_supported": True,
                 "independently_executable": True,
                 "scope_consistent": True,

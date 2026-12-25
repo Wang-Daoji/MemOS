@@ -53,6 +53,7 @@ class ReviewHub(Writer):
                 {
                     "draft_id": item["draft_id"],
                     "has_reuse_value": True,
+                    "has_information_gain": True,
                     "facts_supported": True,
                     "independently_executable": True,
                     "scope_consistent": True,
@@ -78,6 +79,8 @@ def test_no_standalone_lookup_knowledge(lang):
 def test_step_verdict_only_schema(lang):
     prompt = experience_review.prompt(lang)
     schema, _ = json.JSONDecoder().raw_decode(prompt[prompt.index('{"reviews"') :])
+    assert "- has_information_gain" in prompt
+    assert schema["reviews"][0]["has_information_gain"] is True
     assert schema["reviews"][0]["step_checks"] == [{"step": 1, "status": "supported"}]
 
 
@@ -129,7 +132,14 @@ def test_one_batch_only_after_validation_filters_by_id_and_preserves_other_kinds
 
 
 @pytest.mark.parametrize(
-    "key", ["has_reuse_value", "facts_supported", "scope_consistent", "independently_executable"]
+    "key",
+    [
+        "has_reuse_value",
+        "has_information_gain",
+        "facts_supported",
+        "scope_consistent",
+        "independently_executable",
+    ],
 )
 def test_negative_check_overrides_model_approval_without_reextracting(key):
     hub = ReviewHub(
@@ -166,6 +176,8 @@ def test_a_negative_step_still_rejects_the_draft(change):
         lambda rows: rows.clear(),
         lambda rows: rows.append(rows[0]),
         lambda rows: rows[0].update(draft_id="unknown"),
+        lambda rows: rows[0].pop("has_information_gain"),
+        lambda rows: rows[0].update(has_information_gain="true"),
         lambda rows: rows[0].update(facts_supported="false"),
         lambda rows: rows[0].update(step_checks=[]),
         lambda rows: rows[0]["step_checks"][0].update(status="unknown"),

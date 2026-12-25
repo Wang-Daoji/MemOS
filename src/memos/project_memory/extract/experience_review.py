@@ -19,7 +19,13 @@ if TYPE_CHECKING:
 
 
 SCOPE = "episode.review.experience"
-_CHECKS = ("has_reuse_value", "facts_supported", "independently_executable", "scope_consistent")
+_CHECKS = (
+    "has_reuse_value",
+    "has_information_gain",
+    "facts_supported",
+    "independently_executable",
+    "scope_consistent",
+)
 # Bound the number of step verdicts independently of the input size.
 _MAX_BATCH_STEPS = 3 * MAX_STEPS
 
@@ -31,7 +37,11 @@ quote 为抽取阶段已定位的原文片段。结合本次 episode 核对，�
 按时间核对后续纠正和结果。问题、卡片自述、经验笔记、文件名、工具名均不能证明操作或结果。
 为每张草稿分别填写以下布尔值。缺少依据或无法判断时填 false。
 - has_reuse_value：明确下次遇到什么条件、会改变哪个具体操作或判断、避免什么失误或重复探索。
-  仅节省搜索或阅读成本的项目知识、实现流程介绍、常识、任务进展或团队规定均不通过。
+  仅节省搜索或阅读成本的项目知识、实现流程介绍、任务进展或团队规定均不通过。
+- has_information_gain：对照任务要求和常规操作，判断卡片是否提供了能改变执行方式的额外信息。
+  仅复述任务要求、通用常识、工具的标准用法或常规操作流程时填 false。
+  通过探索、试错或成员反馈获得了具体限制、特殊条件、判断依据、有效做法或失败教训，
+  且这些信息无法从任务要求或常规用法中直接得出时，才填 true。
 - facts_supported：逐项核对对象、参数、路径、数值、失败表现和因果。区分提议、执行、最终结果。
   计划不能证明成功，模拟复现不能证明实际根因。若 validation_witnessed 为 false，不得依赖该验证。
 - independently_executable：从已知输入能取得所需信息、执行步骤并检查结果。不能要求先知道待查答案。
@@ -51,10 +61,15 @@ Use only episode messages as evidence. Check later corrections and results. Ques
 tool names, draft claims and experience notes cannot prove an action or outcome.
 Each quote is a located source excerpt. Check it against the episode. It does not prove every step.
 Do not use summaries or other drafts as evidence.
-Return four booleans for each draft. Use false when uncertain or evidence is missing.
+Return five booleans for each draft. Use false when uncertain or evidence is missing.
 - has_reuse_value: a concrete trigger changes a future action or judgment and avoids an error or
-  repeated exploration. Exclude lookup savings alone, project descriptions, general advice,
-  progress reports and team rules.
+  repeated exploration. Exclude lookup savings alone, project descriptions, progress reports
+  and team rules.
+- has_information_gain: does the draft add information that changes how to carry out the task?
+  Use false if it merely repeats task requirements, common knowledge, standard tool usage or routine
+  procedures. Use true only for specific constraints, conditions, decision criteria, effective methods
+  or lessons from failure learned through exploration, trial and error or member feedback that cannot
+  be inferred directly from the task requirements or standard practice.
 - facts_supported: check objects, paths, values, failures and causation. Distinguish proposals,
   actions and final outcomes. A simulation cannot establish an actual root cause. Do not rely on
   validation if validation_witnessed is false.
@@ -71,8 +86,8 @@ scope and verification.
 Return each draft_id exactly once. Output only JSON in the following shape, without a final verdict.
 """
 
-_SCHEMA = """{"reviews":[{"draft_id":"...","has_reuse_value":true,"facts_supported":true,
-"independently_executable":true,"scope_consistent":true,
+_SCHEMA = """{"reviews":[{"draft_id":"...","has_reuse_value":true,"has_information_gain":true,
+"facts_supported":true,"independently_executable":true,"scope_consistent":true,
 "step_checks":[{"step":1,"status":"supported"}]}]}"""
 
 

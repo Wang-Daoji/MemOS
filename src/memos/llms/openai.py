@@ -16,6 +16,7 @@ from memos.llms.base import BaseLLM
 from memos.llms.utils import remove_thinking_tags
 from memos.log import get_logger
 from memos.types import MessageList
+from memos.usage.meter import record_llm_usage
 from memos.utils import timed_with_status
 
 
@@ -109,6 +110,7 @@ class OpenAILLM(BaseLLM):
                 f"Request body: {request_body}, Response from OpenAI: "
                 f"{response.model_dump_json()}, Cost time: {cost_time}"
             )
+            record_llm_usage(request_body["model"], getattr(response, "usage", None))
             return self._parse_response(response)
         except (LLMRateLimitError, ConfigurationError):
             raise
@@ -131,6 +133,7 @@ class OpenAILLM(BaseLLM):
                 f"Backup LLM request succeeded, Response: "
                 f"{backup_response.model_dump_json()}, Cost time: {cost_time}"
             )
+            record_llm_usage(backup_body["model"], getattr(backup_response, "usage", None))
             return self._parse_response(backup_response)
 
     @timed_with_status(
@@ -147,13 +150,20 @@ class OpenAILLM(BaseLLM):
 
         request_body = self._build_request_body(messages, **kwargs)
         request_body["stream"] = True
+        request_body["stream_options"] = {"include_usage": True}
+        model = request_body["model"]
 
         logger.info(f"OpenAI LLM Stream Request body: {request_body}")
         response = rate_limit.create_completion(self.client, request_body, self.config.rate_limit)
 
         reasoning_started = False
+        last_usage = None
+        completed = False
         try:
             for chunk in response:
+                chunk_usage = getattr(chunk, "usage", None)
+                if chunk_usage is not None:
+                    last_usage = chunk_usage
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -171,7 +181,10 @@ class OpenAILLM(BaseLLM):
 
             if reasoning_started and not self.config.remove_think_prefix:
                 yield "</think>"
+            completed = True
         finally:
+            if completed or last_usage is not None:
+                record_llm_usage(model, last_usage)
             close = getattr(response, "close", None)
             if callable(close):
                 close()
@@ -216,6 +229,10 @@ class AzureLLM(BaseLLM):
         }
         response = self.client.chat.completions.create(**request_body)
         logger.info(f"Response from Azure OpenAI: {response.model_dump_json()}")
+        record_llm_usage(
+            request_body["model"],
+            getattr(response, "usage", None),
+        )
         if not response.choices:
             logger.warning("Azure OpenAI response has no choices")
             return ""
@@ -239,6 +256,7 @@ class AzureLLM(BaseLLM):
             "model": self.config.model_name_or_path,
             "messages": messages,
             "stream": True,
+            "stream_options": {"include_usage": True},
             "temperature": kwargs.get("temperature", self.config.temperature),
             "max_tokens": kwargs.get("max_tokens", self.config.max_tokens),
             "top_p": kwargs.get("top_p", self.config.top_p),
@@ -249,27 +267,36 @@ class AzureLLM(BaseLLM):
         response = self.client.chat.completions.create(**request_body)
 
         reasoning_started = False
+        last_usage = None
+        completed = False
+        try:
+            for chunk in response:
+                chunk_usage = getattr(chunk, "usage", None)
+                if chunk_usage is not None:
+                    last_usage = chunk_usage
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
 
-        for chunk in response:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
+                # Support for custom 'reasoning_content' (if present in OpenAI-compatible models like Qwen, DeepSeek)
+                if hasattr(delta, "reasoning_content") and delta.reasoning_content:
+                    if not reasoning_started and not self.config.remove_think_prefix:
+                        yield "<think>"
+                        reasoning_started = True
+                    yield delta.reasoning_content
+                elif hasattr(delta, "content") and delta.content:
+                    if reasoning_started and not self.config.remove_think_prefix:
+                        yield "</think>"
+                        reasoning_started = False
+                    yield delta.content
 
-            # Support for custom 'reasoning_content' (if present in OpenAI-compatible models like Qwen, DeepSeek)
-            if hasattr(delta, "reasoning_content") and delta.reasoning_content:
-                if not reasoning_started and not self.config.remove_think_prefix:
-                    yield "<think>"
-                    reasoning_started = True
-                yield delta.reasoning_content
-            elif hasattr(delta, "content") and delta.content:
-                if reasoning_started and not self.config.remove_think_prefix:
-                    yield "</think>"
-                    reasoning_started = False
-                yield delta.content
-
-        # Ensure we close the <think> block if not already done
-        if reasoning_started and not self.config.remove_think_prefix:
-            yield "</think>"
+            # Ensure we close the <think> block if not already done
+            if reasoning_started and not self.config.remove_think_prefix:
+                yield "</think>"
+            completed = True
+        finally:
+            if completed or last_usage is not None:
+                record_llm_usage(request_body["model"], last_usage)
 
     def tool_call_parser(self, tool_calls: list[ChatCompletionMessageToolCall]) -> list[dict]:
         """Parse tool calls from OpenAI response."""

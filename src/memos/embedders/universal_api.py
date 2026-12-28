@@ -7,6 +7,7 @@ from openai import OpenAI as OpenAIClient
 from memos.configs.embedder import UniversalAPIEmbedderConfig
 from memos.embedders.base import BaseEmbedder, log_embedding_call
 from memos.log import get_logger
+from memos.usage.meter import record_embedding_usage
 
 
 logger = get_logger(__name__)
@@ -110,6 +111,7 @@ class UniversalAPIEmbedder(BaseEmbedder):
             fallback_kwargs = self._build_embedding_kwargs(model, texts, None)
             response = client.embeddings.create(**fallback_kwargs, timeout=timeout)
 
+        record_embedding_usage(model, getattr(response, "usage", None), texts)
         return [item.embedding for item in response.data]
 
     @log_embedding_call

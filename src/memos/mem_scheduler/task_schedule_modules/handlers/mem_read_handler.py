@@ -21,6 +21,7 @@ from memos.mem_scheduler.task_schedule_modules.base_handler import BaseScheduler
 from memos.mem_scheduler.utils.filter_utils import transform_name_to_key
 from memos.mem_scheduler.utils.misc_utils import is_playground_api
 from memos.memories.textual.tree import TreeTextMemory
+from memos.usage.session import TASK_TYPE_ADD, UsageSession
 
 
 logger = get_logger(__name__)
@@ -120,6 +121,43 @@ class MemReadMessageHandler(BaseSchedulerHandler):
         chat_history: list | None = None,
         user_context: UserContext | None = None,
     ) -> None:
+        """Run the async extract step and flush its model usage as one ``extract`` record."""
+        project_id = getattr(user_context, "project_id", None) if user_context is not None else None
+        session = UsageSession.open(project_id, task_id, TASK_TYPE_ADD)
+        try:
+            self._process_memories_with_reader_impl(
+                mem_ids=mem_ids,
+                user_id=user_id,
+                mem_cube_id=mem_cube_id,
+                text_mem=text_mem,
+                user_name=user_name,
+                custom_tags=custom_tags,
+                task_id=task_id,
+                info=info,
+                chat_history=chat_history,
+                user_context=user_context,
+            )
+        except BaseException:
+            if session is not None:
+                session.mark_failed()
+            raise
+        finally:
+            if session is not None:
+                session.finish("failed" if session.failed else "success")
+
+    def _process_memories_with_reader_impl(
+        self,
+        mem_ids: list[str],
+        user_id: str,
+        mem_cube_id: str,
+        text_mem: TreeTextMemory,
+        user_name: str,
+        custom_tags: list[str] | None = None,
+        task_id: str | None = None,
+        info: dict | None = None,
+        chat_history: list | None = None,
+        user_context: UserContext | None = None,
+    ) -> None:
         logger.info(
             "[DIAGNOSTIC] mem_read_handler._process_memories_with_reader called. mem_ids: %s, user_id: %s, mem_cube_id: %s, task_id: %s",
             mem_ids,
@@ -180,6 +218,9 @@ class MemReadMessageHandler(BaseSchedulerHandler):
                 )
             except Exception as e:
                 logger.warning("%s: Fail to transfer mem: %s", e, memory_items, exc_info=True)
+                _session = UsageSession.current()
+                if _session is not None:
+                    _session.mark_failed()
                 return
 
             if processed_memories and len(processed_memories) > 0:
@@ -445,6 +486,9 @@ class MemReadMessageHandler(BaseSchedulerHandler):
                 traceback.format_exc(),
                 exc_info=True,
             )
+            _session = UsageSession.current()
+            if _session is not None:
+                _session.mark_failed()
             with contextlib.suppress(Exception):
                 playground_api = is_playground_api()
                 if not playground_api:

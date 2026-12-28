@@ -25,6 +25,7 @@ from memos.multi_mem_cube.single_cube import SingleCubeView
 from memos.multi_mem_cube.views import MemCubeView
 from memos.plugins.hook_defs import H
 from memos.plugins.hooks import hookable, trigger_hook
+from memos.usage.session import TASK_TYPE_SEARCH, UsageSession
 
 
 logger = get_logger(__name__)
@@ -79,6 +80,18 @@ class SearchHandler(BaseHandler):
         Returns:
             SearchResponse with formatted results
         """
+        session = UsageSession.open(search_req.project_id, search_req.task_id, TASK_TYPE_SEARCH)
+        status = "success"
+        try:
+            return self._handle_search_memories(search_req)
+        except BaseException:
+            status = "failed"
+            raise
+        finally:
+            if session is not None:
+                session.finish(status)
+
+    def _handle_search_memories(self, search_req: APISearchRequest) -> SearchResponse:
         self.logger.info(
             "[SearchHandler] Search request summary: %s",
             summarize_search_request(search_req),

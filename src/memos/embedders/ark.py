@@ -2,6 +2,7 @@ from memos.configs.embedder import ArkEmbedderConfig
 from memos.dependency import require_python_package
 from memos.embedders.base import BaseEmbedder, log_embedding_call
 from memos.log import get_logger
+from memos.usage.meter import record_embedding_usage
 
 
 logger = get_logger(__name__)
@@ -64,13 +65,19 @@ class ArkEmbedder(BaseEmbedder):
         chunk_size_ = chunk_size or self.config.chunk_size
         embeddings: list[list[float]] = []
         for i in range(0, len(inputs), chunk_size_):
+            chunk = inputs[i : i + chunk_size_]
             response = self.client.embeddings.create(
                 model=self.config.model_name_or_path,
-                input=inputs[i : i + chunk_size_],
+                input=chunk,
             )
 
             data = [response.data] if isinstance(response.data, dict) else response.data
             embeddings.extend(r.embedding for r in data)
+            record_embedding_usage(
+                self.config.model_name_or_path,
+                getattr(response, "usage", None),
+                chunk,
+            )
 
         return embeddings
 

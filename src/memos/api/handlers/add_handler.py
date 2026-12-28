@@ -17,6 +17,7 @@ from memos.multi_mem_cube.single_cube import SingleCubeView
 from memos.multi_mem_cube.views import MemCubeView
 from memos.plugins.hooks import hookable
 from memos.types import MessageList
+from memos.usage.session import TASK_TYPE_ADD, UsageSession
 
 
 class AddHandler(BaseHandler):
@@ -52,6 +53,18 @@ class AddHandler(BaseHandler):
         Returns:
             MemoryResponse with added memory information
         """
+        session = UsageSession.open(add_req.project_id, add_req.task_id, TASK_TYPE_ADD)
+        status = "success"
+        try:
+            return self._handle_add_memories(add_req)
+        except BaseException:
+            status = "failed"
+            raise
+        finally:
+            if session is not None:
+                session.finish(status)
+
+    def _handle_add_memories(self, add_req: APIADDRequest) -> MemoryResponse:
         self.logger.info(
             f"[DIAGNOSTIC] server_router -> add_handler.handle_add_memories called (Modified at 2025-11-29 18:46). Full request: {add_req.model_dump_json(indent=2)}"
         )

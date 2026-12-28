@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import requests
 
 from memos.log import get_logger
+from memos.usage.meter import record_rerank_usage
 from memos.utils import timed_with_status
 
 from .base import BaseReranker
@@ -194,6 +195,7 @@ class HTTPBGEReranker(BaseReranker):
         resp = requests.post(self.reranker_url, headers=headers, json=payload, timeout=self.timeout)
         resp.raise_for_status()
         data = resp.json()
+        record_rerank_usage(self.model, data.get("usage"), query, documents)
 
         scored_items: list[tuple[TextualMemoryItem, float]] = []
 

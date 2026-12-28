@@ -1,8 +1,9 @@
 import uuid
 
+from datetime import datetime
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_serializer, model_validator
 
 # Import message types from core types module
 from memos.log import get_logger
@@ -372,6 +373,17 @@ class APISearchRequest(BaseRequest):
         description="User search query",
     )
     user_id: str = Field(..., description="User ID")
+    project_id: str | None = Field(
+        None,
+        description="(Internal) Project ID from the cloud service, used for task usage accounting.",
+    )
+    task_id: str | None = Field(
+        None,
+        description=(
+            "Task ID for monitoring async tasks and task usage accounting. "
+            "When project_id is set and task_id is omitted, MemOS generates one."
+        ),
+    )
 
     # ==== Cube scoping ====
     readable_cube_ids: list[str] | None = Field(
@@ -1480,3 +1492,100 @@ class RecoverMemoryByRecordIdRequest(BaseRequest):
 
 class RecoverMemoryByRecordIdResponse(BaseResponse[dict]):
     """Response model for recovering memory by record id."""
+
+
+# ─── Task Token Usage Models ────────────────────────────────────────────────────────────────────────────
+
+TaskUsageTaskType = Literal["add_message", "search_memory"]
+TaskUsageStatus = Literal["success", "failed"]
+TaskUsageStage = Literal["extract", "embedding", "rerank", "search_llm"]
+TaskUsageAccuracy = Literal["exact", "partial", "unavailable", "estimated"]
+_LLM_USAGE_STAGES = frozenset({"extract", "search_llm"})
+
+
+class TaskUsageListRequest(BaseRequest):
+    """Request model for listing task token usage records."""
+
+    project_id: str = Field(..., description="Project ID; only records of this project are queried")
+    page: int = Field(1, ge=1, description="Page number, starting from 1. Default: 1.")
+    size: int = Field(10, ge=1, le=50, description="Page size, in [1, 50]. Default: 10.")
+    task_type: TaskUsageTaskType | None = Field(
+        None, description="Filter by task type: add_message or search_memory."
+    )
+    status: TaskUsageStatus | None = Field(
+        None, description="Filter by task status: success or failed."
+    )
+    start_time: datetime | None = Field(
+        None,
+        description=(
+            "Inclusive lower bound of started_at, an RFC 3339 timestamp with timezone, "
+            "e.g. 2026-12-01T00:00:00+08:00."
+        ),
+    )
+    end_time: datetime | None = Field(
+        None,
+        description=(
+            "Exclusive upper bound of started_at, an RFC 3339 timestamp with timezone, "
+            "e.g. 2027-01-01T00:00:00+08:00."
+        ),
+    )
+    model: str | None = Field(
+        None, description="Exact, case-sensitive match against any element of models."
+    )
+
+    @field_validator("start_time", "end_time")
+    @classmethod
+    def _require_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("timestamp must include a timezone offset")
+        return value
+
+    @model_validator(mode="after")
+    def _check_time_range(self) -> "TaskUsageListRequest":
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.start_time > self.end_time
+        ):
+            raise ValueError("start_time must not be later than end_time")
+        return self
+
+
+class TaskUsageItem(BaseModel):
+    """One task token usage record."""
+
+    usage_id: str = Field(..., description="Record ID")
+    task_id: str = Field(..., description="Task ID")
+    task_type: TaskUsageTaskType = Field(..., description="Task type")
+    stage: TaskUsageStage = Field(..., description="Model call stage")
+    started_at: str = Field(..., description="First model call time, RFC 3339 with +08:00 offset")
+    status: TaskUsageStatus = Field(..., description="Task status")
+    models: list[str] = Field(..., description="Models called in this stage")
+    input_tokens: int | None = Field(..., description="Input tokens")
+    cached_tokens: int | None = Field(None, description="Cached input tokens (LLM stages only)")
+    output_tokens: int | None = Field(None, description="Output tokens (LLM stages only)")
+    token_accuracy: TaskUsageAccuracy = Field(..., description="Token count accuracy")
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        data = handler(self)
+        if self.stage not in _LLM_USAGE_STAGES:
+            data.pop("cached_tokens", None)
+            data.pop("output_tokens", None)
+        return data
+
+
+class TaskUsageListData(BaseModel):
+    """Paginated task token usage records."""
+
+    current: int = Field(..., description="Current page number")
+    size: int = Field(..., description="Page size")
+    total: int = Field(..., description="Total matching records")
+    pages: int = Field(..., description="Total pages, 0 when there are no records")
+    items: list[TaskUsageItem] = Field(..., description="Records of the current page")
+
+
+class TaskUsageListResponse(BaseResponse[TaskUsageListData]):
+    """Response model for listing task token usage records."""
+
+    message: str = "Task usage retrieved successfully"

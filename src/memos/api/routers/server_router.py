@@ -24,6 +24,7 @@ from memos.api.handlers.chat_handler import ChatHandler
 from memos.api.handlers.cube_handler import CubeHandler
 from memos.api.handlers.feedback_handler import FeedbackHandler
 from memos.api.handlers.search_handler import SearchHandler
+from memos.api.handlers.task_usage_handler import handle_list_task_usage
 from memos.api.product_models import (
     AllStatusResponse,
     APIADDRequest,
@@ -57,6 +58,8 @@ from memos.api.product_models import (
     SuggestionRequest,
     SuggestionResponse,
     TaskQueueResponse,
+    TaskUsageListRequest,
+    TaskUsageListResponse,
 )
 from memos.log import get_logger
 from memos.mem_scheduler.base_scheduler import BaseScheduler
@@ -133,6 +136,16 @@ def add_memories(add_req: APIADDRequest):
     This endpoint uses the class-based AddHandler for better code organization.
     """
     return add_handler.handle_add_memories(add_req)
+
+
+@router.post(
+    "/list/task_usage",
+    summary="List task token usage",
+    response_model=TaskUsageListResponse,
+)
+def list_task_usage(task_usage_req: TaskUsageListRequest):
+    """List token usage records of model calls made by add / search tasks."""
+    return handle_list_task_usage(task_usage_req)
 
 
 # =============================================================================

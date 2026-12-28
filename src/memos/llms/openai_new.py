@@ -13,6 +13,7 @@ from memos.llms.base import BaseLLM
 from memos.llms.utils import remove_thinking_tags
 from memos.log import get_logger
 from memos.types import MessageList
+from memos.usage.meter import record_llm_usage
 from memos.utils import timed
 
 
@@ -40,6 +41,10 @@ class OpenAIResponsesLLM(BaseLLM):
             tools=kwargs.get("tools", NOT_GIVEN),
             extra_body=kwargs.get("extra_body", self.config.extra_body),
         )
+        record_llm_usage(
+            kwargs.get("model_name_or_path", self.config.model_name_or_path),
+            getattr(response, "usage", None),
+        )
         tool_call_outputs = [
             item for item in response.output if isinstance(item, ResponseFunctionToolCall)
         ]
@@ -64,8 +69,9 @@ class OpenAIResponsesLLM(BaseLLM):
             logger.info("stream api not support tools")
             return
 
+        model = kwargs.get("model_name_or_path", self.config.model_name_or_path)
         stream = self.client.responses.create(
-            model=kwargs.get("model_name_or_path", self.config.model_name_or_path),
+            model=model,
             input=messages,
             temperature=kwargs.get("temperature", self.config.temperature),
             top_p=kwargs.get("top_p", self.config.top_p),
@@ -78,26 +84,39 @@ class OpenAIResponsesLLM(BaseLLM):
         )
 
         reasoning_started = False
-
-        for event in stream:
-            event_type = getattr(event, "type", "")
-            if event_type in (
-                "response.reasoning.delta",
-                "response.reasoning_summary_text.delta",
-            ) and hasattr(event, "delta"):
-                if not self.config.remove_think_prefix:
-                    if not reasoning_started:
-                        yield "<think>"
-                        reasoning_started = True
+        last_usage = None
+        completed = False
+        try:
+            for event in stream:
+                event_type = getattr(event, "type", "")
+                if event_type in (
+                    "response.reasoning.delta",
+                    "response.reasoning_summary_text.delta",
+                ) and hasattr(event, "delta"):
+                    if not self.config.remove_think_prefix:
+                        if not reasoning_started:
+                            yield "<think>"
+                            reasoning_started = True
+                        yield event.delta
+                elif event_type == "response.output_text.delta" and hasattr(event, "delta"):
+                    if reasoning_started and not self.config.remove_think_prefix:
+                        yield "</think>"
+                        reasoning_started = False
                     yield event.delta
-            elif event_type == "response.output_text.delta" and hasattr(event, "delta"):
-                if reasoning_started and not self.config.remove_think_prefix:
-                    yield "</think>"
-                    reasoning_started = False
-                yield event.delta
+                elif event_type == "response.completed":
+                    event_usage = getattr(event, "usage", None)
+                    if event_usage is None:
+                        event_usage = getattr(getattr(event, "response", None), "usage", None)
+                    if event_usage is not None:
+                        last_usage = event_usage
+                    completed = True
 
-        if reasoning_started and not self.config.remove_think_prefix:
-            yield "</think>"
+            if reasoning_started and not self.config.remove_think_prefix:
+                yield "</think>"
+            completed = True
+        finally:
+            if completed or last_usage is not None:
+                record_llm_usage(model, last_usage)
 
     def tool_call_parser(self, tool_calls: list[ResponseFunctionToolCall]) -> list[dict]:
         """Parse tool calls from OpenAI response."""
@@ -133,6 +152,7 @@ class AzureResponsesLLM(BaseLLM):
             if self.config.enable_thinking
             else NOT_GIVEN,
         )
+        record_llm_usage(self.config.model_name_or_path, getattr(response, "usage", None))
 
         output_text = getattr(response, "output_text", "")
         output_reasoning = [
@@ -165,26 +185,39 @@ class AzureResponsesLLM(BaseLLM):
         )
 
         reasoning_started = False
-
-        for event in stream:
-            event_type = getattr(event, "type", "")
-            if event_type in (
-                "response.reasoning.delta",
-                "response.reasoning_summary_text.delta",
-            ) and hasattr(event, "delta"):
-                if not self.config.remove_think_prefix:
-                    if not reasoning_started:
-                        yield "<think>"
-                        reasoning_started = True
+        last_usage = None
+        completed = False
+        try:
+            for event in stream:
+                event_type = getattr(event, "type", "")
+                if event_type in (
+                    "response.reasoning.delta",
+                    "response.reasoning_summary_text.delta",
+                ) and hasattr(event, "delta"):
+                    if not self.config.remove_think_prefix:
+                        if not reasoning_started:
+                            yield "<think>"
+                            reasoning_started = True
+                        yield event.delta
+                elif event_type == "response.output_text.delta" and hasattr(event, "delta"):
+                    if reasoning_started and not self.config.remove_think_prefix:
+                        yield "</think>"
+                        reasoning_started = False
                     yield event.delta
-            elif event_type == "response.output_text.delta" and hasattr(event, "delta"):
-                if reasoning_started and not self.config.remove_think_prefix:
-                    yield "</think>"
-                    reasoning_started = False
-                yield event.delta
+                elif event_type == "response.completed":
+                    event_usage = getattr(event, "usage", None)
+                    if event_usage is None:
+                        event_usage = getattr(getattr(event, "response", None), "usage", None)
+                    if event_usage is not None:
+                        last_usage = event_usage
+                    completed = True
 
-        if reasoning_started and not self.config.remove_think_prefix:
-            yield "</think>"
+            if reasoning_started and not self.config.remove_think_prefix:
+                yield "</think>"
+            completed = True
+        finally:
+            if completed or last_usage is not None:
+                record_llm_usage(self.config.model_name_or_path, last_usage)
 
     def tool_call_parser(self, tool_calls: list[ResponseFunctionToolCall]) -> list[dict]:
         """Parse tool calls from OpenAI response."""

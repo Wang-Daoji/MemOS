@@ -163,6 +163,36 @@ def get_current_source() -> str | None:
     return None
 
 
+def get_context_data(key: str, default: Any = None) -> Any:
+    """Read a value from the current request context's shared data dict.
+
+    Unlike ``get_current_context()`` (which returns a snapshot copy), this reads the
+    dict stored in the ContextVar itself, so values set here are visible to the
+    current context and to child threads that copy it (ContextThread et al.).
+    """
+    context_dict = _request_context.get()
+    if context_dict:
+        return context_dict.get("data", {}).get(key, default)
+    return default
+
+
+def set_context_data(key: str, value: Any) -> None:
+    """Set a value in the current request context's shared data dict."""
+    context_dict = _request_context.get()
+    if context_dict is None:
+        context_dict = RequestContext().to_dict()
+        _request_context.set(context_dict)
+    context_dict.setdefault("data", {})[key] = value
+
+
+def pop_context_data(key: str, default: Any = None) -> Any:
+    """Remove and return a value from the current request context's shared data dict."""
+    context_dict = _request_context.get()
+    if context_dict:
+        return context_dict.get("data", {}).pop(key, default)
+    return default
+
+
 def get_current_context() -> RequestContext | None:
     """
     Get the current request context.
